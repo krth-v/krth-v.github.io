@@ -28,18 +28,13 @@ a {
 a:hover, a:focus-visible { text-decoration-color: currentColor; }
 a:focus-visible, button:focus-visible { outline-offset: 4px; }
 
-/* Keep the name in place as individual syllables change script. */
-@media (hover: hover) {
-  [data-telugu] { position: relative; }
-  [data-telugu]:hover { color: transparent; }
-  [data-telugu]:hover::after {
-    content: attr(data-telugu);
-    position: absolute;
-    inset: 0;
-    color: #161616;
-    font: 0.78em/1.6 "Noto Sans Telugu", "Kohinoor Telugu", sans-serif;
-    text-align: center;
-  }
+h1 .word { white-space: nowrap; }
+[data-telugu] { display: inline-block; cursor: default; }
+[data-telugu][lang="te"] {
+  font-family: "Noto Sans Telugu", "Kohinoor Telugu", sans-serif;
+  font-size: 0.82em;
+  font-weight: 400;
+  letter-spacing: normal;
 }
 
 #contact {

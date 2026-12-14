@@ -6,11 +6,16 @@
   <title>Krutharth Vaddiyar</title>
   <meta name="description" content="Krutharth Vaddiyar, a Princeton undergraduate studying mathematics, statistics, and machine learning. Projects and writing.">
   <link rel="icon" href="favi.png">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Telugu&amp;text=కృథర్థ్వాద్దియార్&amp;display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main id="about">
-    <h1 aria-label="Krutharth Vaddiyar"><span data-telugu="కృ">Kru</span><span data-telugu="థ">tha</span><span data-telugu="ర్థ్">rth</span> <span data-telugu="వా">Va</span><span data-telugu="ద్ది">ddi</span><span data-telugu="యా">ya</span><span data-telugu="ర్">r</span></h1>
+    <h1 aria-label="Krutharth Vaddiyar">
+      <span class="word"><span data-telugu="కృ">Kru</span><span data-telugu="థ">tha</span><span data-telugu="ర్థ్">rth</span></span>
+      <span class="word"><span data-telugu="వా">Va</span><span data-telugu="ద్ది">ddi</span><span data-telugu="యా">ya</span><span data-telugu="ర్">r</span></span>
+    </h1>
 
     <p>I'm an undergraduate at Princeton studying mathematics, statistics, and machine learning. I'm interested in how we can use machine learning in science, especially in computational biology.</p>
 
@@ -30,5 +35,25 @@
       <footer>— David Attenborough</footer>
     </blockquote>
   </main>
+  <script>
+    // Warm the font before the first hover.
+    document.fonts.load('1em "Noto Sans Telugu"', 'క').catch(() => {});
+
+    for (const part of document.querySelectorAll('[data-telugu]')) {
+      const latin = part.textContent;
+      let reset;
+      part.addEventListener('mouseenter', () => {
+        clearTimeout(reset);
+        part.lang = 'te';
+        part.textContent = part.dataset.telugu;
+      });
+      part.addEventListener('mouseleave', () => {
+        reset = setTimeout(() => {
+          part.removeAttribute('lang');
+          part.textContent = latin;
+        }, 800);
+      });
+    }
+  </script>
 </body>
 </html>
