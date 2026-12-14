@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Mathematics of Diffusion Models · Krutharth Vaddiyar</title>
+  <meta name="description" content="A from-scratch derivation of denoising diffusion probabilistic models: the forward process, the reparameterization trick, the variational bound, and the simplified training objective." />
+  <link rel="icon" href="favi.png" />
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="css/article.css">
+
+  <!-- MathJax -->
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['\\(', '\\)']],
+        displayMath: [['\\[', '\\]']],
+        processEscapes: true,
+        tags: 'ams',
+        macros: {
+          E: '\\mathbb{E}',
+          R: '\\mathbb{R}',
+          x: '\\mathbf{x}',
+          xt: '\\mathbf{x}_t',
+          eps: '\\boldsymbol{\\epsilon}',
+          N: '\\mathcal{N}',
+          KL: '\\mathrm{KL}',
+          L: '\\mathcal{L}'
+        }
+      },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] },
+      chtml: { scale: 1.0 },
+      startup: {
+        ready: () => {
+          MathJax.startup.defaultReady();
+        }
+      }
+    };
+  </script>
+  <!-- Primary CDN; falls back to a second CDN if the first is blocked or fails to load -->
+  <script>
+    (function () {
+      var sources = [
+        'https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js',
+        'https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-chtml.min.js',
+        'https://unpkg.com/mathjax@3.2.2/es5/tex-chtml.js'
+      ];
+      var i = 0;
+      function load() {
+        if (i >= sources.length) {
+          console.error('MathJax failed to load from all CDNs.');
+          return;
+        }
+        var s = document.createElement('script');
+        s.src = sources[i++];
+        s.id = 'MathJax-script';
+        s.async = true;
+        s.onerror = function () {
+          // remove the failed tag and try the next source
+          if (s.parentNode) s.parentNode.removeChild(s);
+          load();
+        };
+        document.head.appendChild(s);
+      }
+      load();
+    })();
+  </script>
+
+  <!-- D3 for the interactive animations -->
+  <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+
+</head>
+<body>
+<main>
+  <a href="work.html#blog">← Blog</a>
+
+  <header>
+    <h1>The Mathematics of Diffusion Models</h1>
+    <p class="byline">Krutharth Vaddiyar · <time datetime="2026-06">June 2026</time> · ~20 min read</p>
+    <p>
+      How do you turn pure noise into a photograph? The answer is a beautiful piece of
+      applied probability. This is a from-scratch derivation of denoising diffusion
+      probabilistic models &mdash; from the forward corruption process all the way to the
+      surprisingly simple loss function that makes them work.
+    </p>
+  </header>
+
+  <nav class="toc" aria-label="Contents">
+    <h2>Contents</h2>
+    <div class="toc-part">Setup</div>
+    <ul>
+      <li><a href="#big-picture">The big picture</a></li>
+      <li><a href="#forward">The forward process</a></li>
+    </ul>
+    <div class="toc-part">Part I · Training</div>
+    <ul>
+      <li><a href="#trick">Jumping to any time \(t\) (the reparameterization trick)</a></li>
+      <li><a href="#schedule">The noise schedule, visualized</a></li>
+      <li><a href="#objective">The training objective: from ELBO to a simple loss</a></li>
+      <li><a href="#train-loop">The training loop</a></li>
+    </ul>
+    <div class="toc-part">Part II · Inference</div>
+    <ul>
+      <li><a href="#reverse">The reverse process</a></li>
+      <li><a href="#sampler">The sampler, step by step</a></li>
+      <li><a href="#sample-demo">Watching a sample form</a></li>
+    </ul>
+    <div class="toc-part">Wrap-up</div>
+    <ul>
+      <li><a href="#takeaways">Takeaways</a></li>
+    </ul>
+  </nav>
+
+  <!-- ── ARTICLE BODY ── -->
+  <article>
+
+    <h2 id="big-picture">The big picture</h2>
+    <p>
+      A generative model wants to learn a data distribution \(q(\x_0)\) &mdash; say, the
+      distribution over all natural images &mdash; well enough to draw new samples from it.
+      Diffusion models attack this with a deceptively simple idea, split into two halves that map
+      cleanly onto the two things we ever do with a model: <strong>train</strong> it, then
+      <strong>sample</strong> from it.
+    </p>
+    <p>
+      During <strong>training</strong>, a fixed <em>forward process</em> gradually destroys a real
+      data point by adding a little Gaussian noise over and over, across \(T\) steps, until nothing
+      remains but static. This direction requires no learning &mdash; we just use it to manufacture
+      (noisy image, known noise) pairs and teach a network to predict the noise.
+    </p>
+    <p>
+      During <strong>inference</strong>, we run the learned <em>reverse process</em>: starting from
+      pure noise, the network removes a little noise at each step until a clean sample emerges. If
+      the forward steps are small enough, each reverse step is itself approximately Gaussian, so the
+      network only ever has to predict the mean of a Gaussian. That is the whole game.
+    </p>
+    <p>
+      The rest of this post follows exactly that split. After setting up the forward process, Part I
+      derives everything needed to <strong>train</strong> the model and ends with a five-line
+      training loop. Part II uses the trained network to <strong>generate</strong> samples. Along
+      the way there are four interactive figures &mdash; drag the sliders and press play; the
+      animations run the real equations.
+    </p>
+
+    <div class="callout">
+      <div class="callout-label">Notation</div>
+      <p style="margin-bottom:0.5rem;">
+        \(\x_0 \sim q(\x_0)\) is a real data point. \(\x_1,\dots,\xt,\dots,\x_T\) are
+        progressively noisier versions, with \(\x_T\) essentially pure noise. We write
+        \(\N(\x;\,\boldsymbol{\mu},\boldsymbol{\Sigma})\) for a Gaussian density in \(\x\) with
+        mean \(\boldsymbol{\mu}\) and covariance \(\boldsymbol{\Sigma}\), and \(\mathbf{I}\) for
+        the identity matrix.
+      </p>
+    </div>
+
+    <h2 id="forward">The forward process</h2>
+    <p>
+      We define the forward process as a Markov chain that adds Gaussian noise according to a
+      fixed <strong>variance schedule</strong> \(\beta_1,\dots,\beta_T\), with each
+      \(\beta_t \in (0,1)\) small. A single step is
+    </p>
+    <div class="key-eq">
+    \[
+      q(\xt \mid \x_{t-1}) \;=\; \N\!\big(\xt;\; \sqrt{1-\beta_t}\,\x_{t-1},\; \beta_t \mathbf{I}\big).
+    \]
+    </div>
+    <p>
+      Read this carefully. At each step we take the previous image, <em>shrink</em> it by a factor
+      \(\sqrt{1-\beta_t}\) (pulling it toward the origin), then add zero-mean Gaussian noise with
+      variance \(\beta_t\). The shrink factor matters: without it, repeatedly adding noise would
+      make the variance blow up. With it, the process converges to a standard normal, as we will
+      verify. Because the chain is Markov, the joint distribution of the whole trajectory
+      factorizes:
+    </p>
+    \[
+      q(\x_{1:T} \mid \x_0) \;=\; \prod_{t=1}^{T} q(\xt \mid \x_{t-1}).
+    \]
+    <p>
+      The figure below shows this in action on a 2D dataset. Each point is an \(\x_0\); as you
+      advance \(t\), every point is shrunk and jittered until the structured shape dissolves into a
+      featureless Gaussian blob. This is precisely the data the network will learn to reverse.
+    </p>
+
+    <!-- ───────────── FIGURE 1: forward noising (2D) ───────────── -->
+    <figure class="fig" id="fig-forward">
+      <div class="fig-title">Figure 1 &mdash; The forward process dissolving data into noise</div>
+      <div class="fig-sub">
+        A 2D dataset (two interleaving moons) corrupted by the forward kernel. Drag the slider to
+        change the timestep \(t\), or press play. Points follow the exact closed form
+        \(\xt=\sqrt{\bar\alpha_t}\,\x_0+\sqrt{1-\bar\alpha_t}\,\eps\).
+      </div>
+      <div class="fig-canvas-wrap"><div id="forward-canvas"></div></div>
+      <div class="fig-controls">
+        <button class="fig-btn" id="forward-play">Play</button>
+        <input class="fig-slider" id="forward-slider" aria-label="Timestep for the forward animation" type="range" min="0" max="1000" value="0" />
+        <span class="fig-readout" id="forward-readout">t = 0</span>
+        <button class="fig-btn" id="forward-reset">Reset</button>
+      </div>
+      <div class="fig-note">As \(t\to T\), \(\bar\alpha_t\to 0\): the data forgets its shape and becomes \(\N(\mathbf{0},\mathbf{I})\).</div>
+    </figure>
+
+    <!-- ═══════════════════ PART I: TRAINING ═══════════════════ -->
+    <div class="part-divider"><span>Part I · Training</span></div>
+
+    <p>
+      Everything in this part exists to answer one question: <em>what should the network learn, and
+      how do we turn real data into a training signal for it?</em> The answer hinges on a single
+      closed-form identity, so we derive that first.
+    </p>
+
+    <h3 id="trick">Jumping to any time \(t\) (the reparameterization trick)</h3>
+    <p>
+      Sampling \(\xt\) by simulating \(t\) sequential steps would be painfully slow during
+      training. The first piece of real magic is that we can jump directly from \(\x_0\) to
+      \(\xt\) in closed form. The tool is the <strong>reparameterization trick</strong>: a sample
+      from \(\N(\boldsymbol{\mu},\sigma^2\mathbf{I})\) can be written as
+      \(\boldsymbol{\mu} + \sigma\,\eps\) where \(\eps \sim \N(\mathbf{0},\mathbf{I})\). So one
+      forward step is
+    </p>
+    \[
+      \xt \;=\; \sqrt{1-\beta_t}\,\x_{t-1} \;+\; \sqrt{\beta_t}\,\eps_{t-1},
+      \qquad \eps_{t-1}\sim\N(\mathbf{0},\mathbf{I}).
+    \]
+    <p>
+      Define \(\alpha_t := 1-\beta_t\) and the cumulative product
+      \(\bar\alpha_t := \prod_{s=1}^{t}\alpha_s\). Substitute the expression for \(\x_{t-1}\)
+      into the one for \(\xt\) and watch the noise terms combine:
+    </p>
+    \[
+      \begin{aligned}
+        \xt &= \sqrt{\alpha_t}\,\x_{t-1} + \sqrt{1-\alpha_t}\,\eps_{t-1} \\
+            &= \sqrt{\alpha_t}\Big(\sqrt{\alpha_{t-1}}\,\x_{t-2} + \sqrt{1-\alpha_{t-1}}\,\eps_{t-2}\Big) + \sqrt{1-\alpha_t}\,\eps_{t-1} \\
+            &= \sqrt{\alpha_t\alpha_{t-1}}\,\x_{t-2} \;+\; \underbrace{\sqrt{\alpha_t(1-\alpha_{t-1})}\,\eps_{t-2} + \sqrt{1-\alpha_t}\,\eps_{t-1}}_{\text{sum of two independent Gaussians}}.
+      \end{aligned}
+    \]
+    <p>
+      Here we use a standard fact: the sum of independent zero-mean Gaussians is Gaussian, and
+      <em>variances add</em>. The combined noise term has variance
+      \(\alpha_t(1-\alpha_{t-1}) + (1-\alpha_t) = 1 - \alpha_t\alpha_{t-1}\), so the two terms
+      collapse into a single \(\sqrt{1-\alpha_t\alpha_{t-1}}\,\bar\eps\). Continuing this collapse
+      all the way down to \(\x_0\) gives the key closed form:
+    </p>
+    <div class="key-eq">
+    \[
+      \boxed{\,q(\xt \mid \x_0) \;=\; \N\!\big(\xt;\; \sqrt{\bar\alpha_t}\,\x_0,\; (1-\bar\alpha_t)\mathbf{I}\big)\,}
+    \]
+    </div>
+    <p>
+      or equivalently, in reparameterized form,
+    </p>
+    <div class="key-eq">
+    \[
+      \xt \;=\; \sqrt{\bar\alpha_t}\,\x_0 \;+\; \sqrt{1-\bar\alpha_t}\,\eps,
+      \qquad \eps\sim\N(\mathbf{0},\mathbf{I}). \tag{$\star$}
+    \]
+    </div>
+    <p>
+      This single equation is the workhorse of training: it lets us produce a noisy image at
+      <em>any</em> noise level in one shot. It also confirms the design intuition: as \(t\to T\),
+      the schedule is chosen so that \(\bar\alpha_t \to 0\), which sends the mean to \(\mathbf{0}\)
+      and the variance to \(\mathbf{I}\). Hence \(q(\x_T)\approx\N(\mathbf{0},\mathbf{I})\)
+      regardless of the starting image &mdash; exactly the pure-noise prior we will sample from in
+      Part II. The 1D figure below makes that convergence visible: a structured data density
+      \(q(\x_0)\) smoothly relaxes into a unit Gaussian as \(\bar\alpha_t\) shrinks.
+    </p>
+
+    <!-- ───────────── FIGURE 2: 1D distribution morph ───────────── -->
+    <figure class="fig" id="fig-morph">
+      <div class="fig-title">Figure 2 &mdash; The marginal \(q(\xt)\) relaxing to a unit Gaussian</div>
+      <div class="fig-sub">
+        Starting from a bimodal data density, the curve shows \(q(\xt)\) implied by \((\star)\) as
+        \(t\) increases. The dashed curve is the target \(\N(0,1)\) prior. Notice how quickly
+        structure is washed out.
+      </div>
+      <div class="fig-canvas-wrap"><div id="morph-canvas"></div></div>
+      <div class="fig-controls">
+        <button class="fig-btn" id="morph-play">Play</button>
+        <input class="fig-slider" id="morph-slider" aria-label="Timestep for the morph animation" type="range" min="0" max="1000" value="0" />
+        <span class="fig-readout" id="morph-readout">t = 0</span>
+      </div>
+      <div class="fig-legend">
+        <span><i style="background:#34658e;"></i>\(q(\xt)\) (current)</span>
+        <span><i style="background:#777777;"></i>\(\N(0,1)\) prior</span>
+        <span><i style="background:#161616;"></i>\(q(\x_0)\) data</span>
+      </div>
+    </figure>
+
+    <h3 id="schedule">The noise schedule, visualized</h3>
+    <p>
+      The whole process is governed by the choice of \(\beta_t\). The original DDPM uses a
+      <strong>linear schedule</strong>, increasing \(\beta_t\) linearly from \(\beta_1=10^{-4}\) to
+      \(\beta_T=0.02\) over \(T=1000\) steps. From \(\beta_t\) we get \(\alpha_t = 1-\beta_t\) and
+      the cumulative \(\bar\alpha_t=\prod_{s\le t}\alpha_s\). It is \(\bar\alpha_t\) that actually
+      matters &mdash; equation \((\star)\) shows \(\sqrt{\bar\alpha_t}\) is the surviving
+      <em>signal</em> and \(\sqrt{1-\bar\alpha_t}\) the accumulated <em>noise</em>. The figure lets
+      you compare the linear schedule against a cosine schedule, which keeps more signal in the
+      middle of the trajectory and tends to help sample quality.
+    </p>
+
+    <!-- ───────────── FIGURE 3: schedule plots ───────────── -->
+    <figure class="fig" id="fig-schedule">
+      <div class="fig-title">Figure 3 &mdash; Noise schedules: \(\beta_t,\ \alpha_t,\ \bar\alpha_t\)</div>
+      <div class="fig-sub">
+        How signal decays over the \(T=1000\) steps. \(\bar\alpha_t\) is the fraction of the
+        original signal's variance that survives to step \(t\). Toggle between schedules.
+      </div>
+      <div class="fig-canvas-wrap"><div id="schedule-canvas"></div></div>
+      <div class="fig-controls">
+        <button class="fig-btn" id="schedule-linear">Linear</button>
+        <button class="fig-btn" id="schedule-cosine">Cosine</button>
+      </div>
+      <div class="fig-legend">
+        <span><i style="background:#161616;"></i>\(\sqrt{\bar\alpha_t}\) (signal)</span>
+        <span><i style="background:#34658e;"></i>\(\bar\alpha_t\)</span>
+        <span><i style="background:#777777;"></i>\(\alpha_t\)</span>
+        <span><i style="background:#555555;"></i>\(\beta_t\) (×scaled)</span>
+      </div>
+    </figure>
+
+    <h3 id="objective">The training objective: from ELBO to a simple loss</h3>
+    <p>
+      We want to choose parameters \(\theta\) so the model's marginal \(p_\theta(\x_0)\) puts high
+      probability on real data. We cannot maximize \(\log p_\theta(\x_0)\) directly &mdash; it is an
+      intractable integral over all trajectories &mdash; so we lower-bound it. The trick, the same
+      one behind the variational autoencoder, is to introduce the forward process \(q\) as an
+      approximate posterior and apply Jensen's inequality:
+    </p>
+    \[
+      \begin{aligned}
+        \log p_\theta(\x_0)
+          &= \log \int q(\x_{1:T}\mid\x_0)\,\frac{p_\theta(\x_{0:T})}{q(\x_{1:T}\mid\x_0)}\,d\x_{1:T} \\
+          &= \log \E_{q(\x_{1:T}\mid\x_0)}\!\left[\frac{p_\theta(\x_{0:T})}{q(\x_{1:T}\mid\x_0)}\right]
+          \;\ge\; \E_{q}\!\left[\log \frac{p_\theta(\x_{0:T})}{q(\x_{1:T}\mid\x_0)}\right].
+      \end{aligned}
+    \]
+    <p>
+      The right-hand side is the <strong>evidence lower bound</strong> (ELBO). We minimize its
+      negative, \(\L := \E_q\!\big[-\log \tfrac{p_\theta(\x_{0:T})}{q(\x_{1:T}\mid\x_0)}\big]\). The
+      decisive manipulation is to rewrite each forward step with Bayes' rule conditioned on
+      \(\x_0\), namely \(q(\xt\mid\x_{t-1}) = \tfrac{q(\x_{t-1}\mid\xt,\x_0)\,q(\xt\mid\x_0)}{q(\x_{t-1}\mid\x_0)}\)
+      (using the Markov property). The \(q(\xt\mid\x_0)/q(\x_{t-1}\mid\x_0)\) factors telescope, and
+      the bound reorganizes into a clean sum of KL divergences:
+    </p>
+    <div class="key-eq">
+    \[
+      \L = \E_q\Big[
+        \underbrace{\KL\!\big(q(\x_T\mid\x_0)\,\|\,p(\x_T)\big)}_{\L_T}
+        + \sum_{t=2}^{T} \underbrace{\KL\!\big(q(\x_{t-1}\mid\xt,\x_0)\,\|\,p_\theta(\x_{t-1}\mid\xt)\big)}_{\L_{t-1}}
+        \underbrace{-\,\log p_\theta(\x_0\mid\x_1)}_{\L_0}
+      \Big].
+    \]
+    </div>
+    <p>
+      \(\L_T\) has no learnable parameters &mdash; it just measures how close the fully-noised
+      distribution is to the prior, and is essentially zero by design. \(\L_0\) is a final
+      reconstruction term. The heart of training is the middle sum: at every step it asks the
+      network's reverse kernel \(p_\theta(\x_{t-1}\mid\xt)\) to match a target
+      \(q(\x_{t-1}\mid\xt,\x_0)\). And that target is computable in closed form.
+    </p>
+    <p>
+      Conditioned on the clean image \(\x_0\), the reverse step <em>is</em> exactly Gaussian.
+      Applying Bayes' rule to the Gaussians from \((\star)\) and completing the square gives
+      \[q(\x_{t-1}\mid\xt,\x_0)=\N\!\big(\x_{t-1};\tilde{\boldsymbol{\mu}}_t(\xt,\x_0),\tilde\beta_t\mathbf{I}\big)\]
+      with
+    </p>
+    \[
+      \tilde{\boldsymbol{\mu}}_t(\xt,\x_0)
+        = \frac{\sqrt{\bar\alpha_{t-1}}\,\beta_t}{1-\bar\alpha_t}\,\x_0
+        + \frac{\sqrt{\alpha_t}\,(1-\bar\alpha_{t-1})}{1-\bar\alpha_t}\,\xt,
+      \qquad
+      \tilde\beta_t = \frac{1-\bar\alpha_{t-1}}{1-\bar\alpha_t}\,\beta_t.
+    \]
+    <p>
+      This depends on \(\x_0\), which we will not have at generation time. The elegant fix uses
+      \((\star)\) to write \(\x_0 = \tfrac{1}{\sqrt{\bar\alpha_t}}(\xt - \sqrt{1-\bar\alpha_t}\,\eps)\)
+      and substitute, giving a target mean expressed purely through the noise \(\eps\) that produced
+      \(\xt\):
+    </p>
+    <div class="key-eq">
+    \[
+      \tilde{\boldsymbol{\mu}}_t(\xt,\x_0)
+        \;=\; \frac{1}{\sqrt{\alpha_t}}\Big(\xt - \frac{\beta_t}{\sqrt{1-\bar\alpha_t}}\,\eps\Big).
+    \]
+    </div>
+    <p>
+      This is the pivotal observation: to match the target, the network need not predict \(\x_0\) or
+      even the mean &mdash; it just predicts the noise \(\eps\). So we parameterize the reverse mean
+      through a network \(\eps_\theta\) (in practice a U-Net) that reads \((\xt,t)\):
+    </p>
+    \[
+      \boldsymbol{\mu}_\theta(\xt,t)
+        \;=\; \frac{1}{\sqrt{\alpha_t}}\Big(\xt - \frac{\beta_t}{\sqrt{1-\bar\alpha_t}}\,\eps_\theta(\xt,t)\Big).
+    \]
+    <p>
+      Now evaluate \[\L_{t-1}=\KL\big(q(\x_{t-1}\mid\xt,\x_0)\,\|\,p_\theta(\x_{t-1}\mid\xt)\big).\]
+      Fixing the reverse variance to a constant \(\sigma_t^2\mathbf{I}\), the KL between two
+      equal-covariance Gaussians is a scaled squared distance between their means. The
+      \(\tfrac{1}{\sqrt{\alpha_t}}\xt\) terms cancel, leaving only the difference of the noise terms:
+    </p>
+    \[
+      \L_{t-1} - C
+        = \E_{\x_0,\eps}\!\left[
+            \frac{\beta_t^2}{2\sigma_t^2\,\alpha_t(1-\bar\alpha_t)}
+            \big\lVert \eps - \eps_\theta(\xt,t)\big\rVert^2
+          \right],
+      \qquad \xt=\sqrt{\bar\alpha_t}\,\x_0+\sqrt{1-\bar\alpha_t}\,\eps.
+    \]
+    <p>
+      Every term in the bound is just a weighted mean-squared error between true and predicted
+      noise. DDPM then made a famous empirical observation: <strong>dropping the awkward
+      weighting</strong> and using a flat weight of \(1\) trains better and is far simpler. That
+      leaves the celebrated objective:
+    </p>
+    <div class="key-eq">
+    \[
+      \boxed{\;
+        \L_{\text{simple}}(\theta)
+          = \E_{t,\,\x_0,\,\eps}\Big[ \big\lVert \eps - \eps_\theta\big(\sqrt{\bar\alpha_t}\,\x_0 + \sqrt{1-\bar\alpha_t}\,\eps,\; t\big)\big\rVert^2 \Big]
+      \;}
+    \]
+    </div>
+    <p>
+      with \(t\) sampled uniformly from \(\{1,\dots,T\}\). In plain English: <em>take a real image,
+      add a known amount of noise, and train a network to guess exactly what noise you added.</em>
+      A diffusion model, for all its theoretical depth, is trained as a noise regressor.
+    </p>
+
+    <h3 id="train-loop">The training loop</h3>
+    <p>
+      All of Part I collapses into five lines. This is the entire training algorithm:
+    </p>
+    <div class="callout">
+      <div class="callout-label">Algorithm 1 · Training</div>
+      <ul style="margin-bottom:0;">
+        <li>Sample a clean image \(\x_0\sim q(\x_0)\).</li>
+        <li>Sample a timestep \(t\sim\mathrm{Uniform}\{1,\dots,T\}\).</li>
+        <li>Sample noise \(\eps\sim\N(\mathbf{0},\mathbf{I})\).</li>
+        <li>Form the noisy image \(\xt=\sqrt{\bar\alpha_t}\,\x_0+\sqrt{1-\bar\alpha_t}\,\eps\) &nbsp;(<em>this is Figure 1</em>).</li>
+        <li>Take a gradient step on \(\nabla_\theta\big\lVert\eps-\eps_\theta(\xt,t)\big\rVert^2\).</li>
+      </ul>
+    </div>
+    <p>
+      Repeat to convergence. Notice we never simulate the chain step-by-step during training &mdash;
+      \((\star)\) lets us teleport straight to a random noise level, which is what makes diffusion
+      training efficient.
+    </p>
+
+    <!-- ═══════════════════ PART II: INFERENCE ═══════════════════ -->
+    <div class="part-divider"><span>Part II · Inference</span></div>
+
+    <p>
+      Training gave us a network \(\eps_\theta(\xt,t)\) that, for any noisy input, predicts the
+      noise inside it. Inference turns that single capability into a generator by undoing the
+      forward chain one step at a time.
+    </p>
+
+    <h3 id="reverse">The reverse process</h3>
+    <p>
+      To generate data we reverse the chain: sample \(\x_T\sim\N(\mathbf{0},\mathbf{I})\), then
+      repeatedly sample \(\x_{t-1}\) given \(\xt\) until we reach \(\x_0\). The true reverse
+      conditional \(q(\x_{t-1}\mid\xt)\) is intractable, but for small \(\beta_t\) it is
+      approximately Gaussian, so we model it with the kernel we built in Part I:
+    </p>
+    <div class="key-eq">
+    \[
+      p_\theta(\x_{t-1}\mid\xt) \;=\; \N\!\big(\x_{t-1};\; \boldsymbol{\mu}_\theta(\xt,t),\; \sigma_t^2\mathbf{I}\big),
+    \]
+    </div>
+    <p>
+      whose mean \(\boldsymbol{\mu}_\theta\) is exactly the noise-prediction expression from
+      training. The full generative model is a fixed Gaussian prior followed by these learned steps:
+    </p>
+    \[
+      p_\theta(\x_{0:T}) \;=\; p(\x_T)\prod_{t=1}^{T} p_\theta(\x_{t-1}\mid\xt),
+      \qquad p(\x_T)=\N(\mathbf{0},\mathbf{I}).
+    \]
+
+    <h3 id="sampler">The sampler, step by step</h3>
+    <p>
+      Plugging \(\boldsymbol{\mu}_\theta\) into the reverse kernel and applying the
+      reparameterization trick one more time gives the update rule used at every step:
+    </p>
+    <div class="key-eq">
+    \[
+      \x_{t-1} \;=\; \frac{1}{\sqrt{\alpha_t}}\Big(\xt - \frac{\beta_t}{\sqrt{1-\bar\alpha_t}}\,\eps_\theta(\xt,t)\Big) \;+\; \sigma_t\,\mathbf{z},
+      \qquad \mathbf{z}\sim\N(\mathbf{0},\mathbf{I}),
+    \]
+    </div>
+    <p>
+      with fresh noise \(\mathbf{z}\) added at every step except the last (at \(t=1\) we set
+      \(\mathbf{z}=\mathbf{0}\) to output a clean image). A standard choice is
+      \(\sigma_t^2=\tilde\beta_t\) or simply \(\sigma_t^2=\beta_t\). The complete procedure:
+    </p>
+    <div class="callout">
+      <div class="callout-label">Algorithm 2 · Sampling (ancestral)</div>
+      <ul style="margin-bottom:0;">
+        <li>Sample \(\x_T\sim\N(\mathbf{0},\mathbf{I})\).</li>
+        <li>For \(t=T,T-1,\dots,1\): predict \(\eps_\theta(\xt,t)\), form the mean
+            \(\boldsymbol{\mu}_\theta\), then set \(\x_{t-1}=\boldsymbol{\mu}_\theta+\sigma_t\mathbf{z}\)
+            (with \(\mathbf{z}=\mathbf{0}\) when \(t=1\)).</li>
+        <li>Return \(\x_0\).</li>
+      </ul>
+    </div>
+    <p>
+      Each step nudges the sample toward the data manifold by removing a sliver of predicted noise,
+      then re-injects a little randomness so the trajectory does not collapse. Over hundreds of
+      steps, static resolves into a coherent sample.
+    </p>
+
+    <h3 id="sample-demo">Watching a sample form</h3>
+    <p>
+      The figure below runs Algorithm 2 on a 2D model whose target is the same two-moons shape from
+      Figure 1. We begin with a pure Gaussian cloud at \(t=T\); each step applies the reverse update
+      with a learned drift toward the data, and you can watch the cloud organize itself back into the
+      two moons. This is generation: structure conjured out of noise, one denoising step at a time.
+    </p>
+
+    <!-- ───────────── FIGURE 4: reverse sampling (2D) ───────────── -->
+    <figure class="fig" id="fig-reverse">
+      <div class="fig-title">Figure 4 &mdash; The reverse process generating a sample</div>
+      <div class="fig-sub">
+        Ancestral sampling from \(t=T\) down to \(t=0\). Points start as pure
+        \(\N(\mathbf{0},\mathbf{I})\) noise and follow the reverse update rule with a drift toward
+        the data distribution, plus per-step noise \(\sigma_t\mathbf{z}\).
+      </div>
+      <div class="fig-canvas-wrap"><div id="reverse-canvas"></div></div>
+      <div class="fig-controls">
+        <button class="fig-btn" id="reverse-play">Generate</button>
+        <input class="fig-slider" id="reverse-slider" aria-label="Timestep for the reverse animation" type="range" min="0" max="1000" value="1000" />
+        <span class="fig-readout" id="reverse-readout">t = 1000</span>
+        <button class="fig-btn" id="reverse-reset">New noise</button>
+      </div>
+      <div class="fig-note">Time runs <em>backward</em> here: the slider starts at \(t=T\) (noise) and decreases to \(t=0\) (data).</div>
+    </figure>
+
+    <!-- ═══════════════════ WRAP-UP ═══════════════════ -->
+    <h2 id="takeaways">Takeaways</h2>
+    <p>
+      The conceptual arc splits cleanly along the train/sample line. <strong>Training</strong>:
+      define a fixed forward process that destroys data into Gaussian noise; use the closed form
+      \((\star)\) to jump to any noise level in one step; bound the log-likelihood with the ELBO;
+      rewrite it as KL divergences against a tractable Gaussian posterior; reparameterize the mean
+      in terms of the added noise so every term becomes a noise-prediction MSE; drop the weights for
+      \(\L_{\text{simple}}\). <strong>Inference</strong>: start from the Gaussian prior and apply
+      the learned reverse kernel repeatedly, each step subtracting predicted noise and adding a
+      little back, until a clean sample emerges.
+    </p>
+    <p>
+      What I find striking is the gap between the depth of the derivation and the simplicity of the
+      result. Layers of variational inference, Bayes' rule, and Gaussian algebra all distill into:
+      <em>predict the noise.</em> That is the signature of a genuinely good idea &mdash; the math is
+      hard, but the thing it tells you to do is easy. The story does not end here. There is a deep
+      connection to <strong>score matching</strong> and stochastic differential equations, where
+      \(\eps_\theta\) turns out to estimate the gradient of the log-density
+      \(\nabla_{\xt}\log q(\xt)\), and the discrete chain becomes the discretization of a
+      continuous-time SDE. But that is a post for another day.
+    </p>
+
+    <hr />
+    <p class="references">
+      <strong>Further reading:</strong> Ho, Jain &amp; Abbeel,
+      <em>Denoising Diffusion Probabilistic Models</em> (2020); Sohl-Dickstein et al.,
+      <em>Deep Unsupervised Learning using Nonequilibrium Thermodynamics</em> (2015); Nichol &amp;
+      Dhariwal, <em>Improved DDPM</em> (2021, cosine schedule); Song et al.,
+      <em>Score-Based Generative Modeling through Stochastic Differential Equations</em> (2021).
+    </p>
+  </article>
+
+  <a href="work.html#blog">← Blog</a>
+</main>
+
+<!-- ════════════════ D3 INTERACTIVE FIGURES ════════════════ -->
+<script>
+(function () {
+  "use strict";
+
+  // If D3 failed to load, show a graceful message in each figure and stop.
+  if (typeof d3 === "undefined") {
+    ["forward-canvas","morph-canvas","schedule-canvas","reverse-canvas"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.innerHTML = '<div class="fig-fallback">Interactive figure needs D3.js, which could not be loaded (offline or blocked). The math above stands on its own.</div>';
+    });
+    return;
+  }
+
+  // ── Shared helpers ───────────────────────────────────────────────
+  var T = 1000;                         // number of diffusion steps
+  var BETA1 = 1e-4, BETAT = 0.02;       // linear schedule endpoints (DDPM)
+
+  // Deterministic RNG (mulberry32) so figures look the same every load.
+  function rng(seed) {
+    return function () {
+      seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+      var t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  // Standard normal via Box–Muller, driven by a uniform rng.
+  function makeGauss(r) {
+    var spare = null;
+    return function () {
+      if (spare !== null) { var s = spare; spare = null; return s; }
+      var u = 0, v = 0;
+      while (u === 0) u = r();
+      while (v === 0) v = r();
+      var mag = Math.sqrt(-2.0 * Math.log(u));
+      spare = mag * Math.sin(2 * Math.PI * v);
+      return mag * Math.cos(2 * Math.PI * v);
+    };
+  }
+
+  // Linear beta schedule and cumulative alpha-bar.
+  function buildSchedule(kind) {
+    var beta = new Array(T + 1), alpha = new Array(T + 1), abar = new Array(T + 1);
+    abar[0] = 1; alpha[0] = 1; beta[0] = 0;
+    if (kind === "cosine") {
+      // Nichol & Dhariwal cosine schedule: abar(t) = f(t)/f(0), f(t)=cos((t/T+s)/(1+s) * pi/2)^2
+      var s = 0.008;
+      var f0 = Math.pow(Math.cos((s / (1 + s)) * Math.PI / 2), 2);
+      var prev = 1;
+      for (var t = 1; t <= T; t++) {
+        var ft = Math.pow(Math.cos(((t / T + s) / (1 + s)) * Math.PI / 2), 2);
+        abar[t] = ft / f0;
+        var a = abar[t] / prev;             // alpha_t = abar_t / abar_{t-1}
+        a = Math.min(Math.max(a, 1e-8), 1);
+        alpha[t] = a; beta[t] = 1 - a; prev = abar[t];
+      }
+    } else {
+      for (var t2 = 1; t2 <= T; t2++) {
+        beta[t2] = BETA1 + (BETAT - BETA1) * (t2 - 1) / (T - 1);
+        alpha[t2] = 1 - beta[t2];
+        abar[t2] = abar[t2 - 1] * alpha[t2];
+      }
+    }
+    return { beta: beta, alpha: alpha, abar: abar };
+  }
+  var SCHED = buildSchedule("linear");
+
+  // Two-moons dataset in data-space (roughly zero-mean, unit-ish scale).
+  function twoMoons(n, r) {
+    var pts = [];
+    for (var i = 0; i < n; i++) {
+      var which = i % 2;
+      var ang = r() * Math.PI;
+      var rad = 1.0;
+      var jx = (r() - 0.5) * 0.18, jy = (r() - 0.5) * 0.18;
+      var x, y;
+      if (which === 0) { x = rad * Math.cos(ang) - 0.5; y = rad * Math.sin(ang) - 0.25; }
+      else            { x = rad * Math.cos(ang) + 0.5; y = -rad * Math.sin(ang) + 0.25; }
+      pts.push([ (x + jx) * 0.9, (y + jy) * 0.9 ]);
+    }
+    return pts;
+  }
+
+  // Build a responsive SVG inside a container; returns {svg,g,w,h,inner}.
+  function makeSvg(containerId, height) {
+    var cont = document.getElementById(containerId);
+    var w = Math.max(280, cont.clientWidth || 600);
+    var h = height;
+    var svg = d3.select(cont).append("svg")
+      .attr("viewBox", "0 0 " + w + " " + h)
+      .attr("preserveAspectRatio", "xMidYMid meet")
+      .style("width", "100%").style("height", "auto");
+    return { svg: svg, w: w, h: h, cont: cont };
+  }
+
+  // ════════════════ FIGURE 1: forward noising (2D) ════════════════
+  (function forwardFig() {
+    var ID = "forward-canvas";
+    if (!document.getElementById(ID)) return;
+    var H = 300, P = 16;
+    var s = makeSvg(ID, H);
+    var N = 320;
+    var rData = rng(11), gN = makeGauss(rng(99));
+    var data0 = twoMoons(N, rData);
+    // Precompute one fixed noise vector per point so motion is smooth across t.
+    var noise = data0.map(function () { return [gN(), gN()]; });
+
+    var dom = 2.6;
+    var x = d3.scaleLinear().domain([-dom, dom]).range([P, s.w - P]);
+    var y = d3.scaleLinear().domain([-dom, dom]).range([s.h - P, P]);
+
+    // color by which moon (parity)
+    var color = function (i) { return (i % 2 === 0) ? "#34658e" : "#161616"; };
+
+    var dots = s.svg.append("g").selectAll("circle")
+      .data(d3.range(N)).enter().append("circle")
+      .attr("r", 2.6).attr("fill", function (i) { return color(i); })
+      .attr("fill-opacity", 0.72);
+
+    function positionsAt(t) {
+      var ab = SCHED.abar[t], sa = Math.sqrt(ab), sn = Math.sqrt(1 - ab);
+      return data0.map(function (p, i) {
+        return [ sa * p[0] + sn * noise[i][0], sa * p[1] + sn * noise[i][1] ];
+      });
+    }
+    function render(t) {
+      var pos = positionsAt(t);
+      dots.attr("cx", function (i) { return x(pos[i][0]); })
+          .attr("cy", function (i) { return y(pos[i][1]); });
+      d3.select("#forward-readout").text("t = " + t + "   ·   √ᾱ = " + Math.sqrt(SCHED.abar[t]).toFixed(3));
+      d3.select("#forward-slider").property("value", t);
+    }
+
+    var slider = document.getElementById("forward-slider");
+    var playBtn = document.getElementById("forward-play");
+    var resetBtn = document.getElementById("forward-reset");
+    var timer = null, cur = 0;
+
+    slider.addEventListener("input", function () { stop(); cur = +this.value; render(cur); });
+    resetBtn.addEventListener("click", function () { stop(); cur = 0; render(0); });
+    playBtn.addEventListener("click", function () {
+      if (timer) { stop(); return; }
+      if (cur >= T) cur = 0;
+      playBtn.textContent = "Pause";
+      timer = d3.interval(function () {
+        cur += 12;
+        if (cur >= T) { cur = T; render(cur); stop(); return; }
+        render(cur);
+      }, 30);
+    });
+    function stop() { if (timer) { timer.stop(); timer = null; } playBtn.textContent = "Play"; }
+
+    render(0);
+  })();
+
+  // ════════════════ FIGURE 2: 1D distribution morph ════════════════
+  (function morphFig() {
+    var ID = "morph-canvas";
+    if (!document.getElementById(ID)) return;
+    var H = 240, M = { t: 12, r: 12, b: 26, l: 12 };
+    var s = makeSvg(ID, H);
+    var iw = s.w - M.l - M.r, ih = s.h - M.t - M.b;
+    var g = s.svg.append("g").attr("transform", "translate(" + M.l + "," + M.t + ")");
+
+    // Data density: mixture of two Gaussians (bimodal), in x in [-4,4].
+    var mix = [{ m: -1.6, sd: 0.45, w: 0.55 }, { m: 1.7, sd: 0.5, w: 0.45 }];
+    function normpdf(x, m, sd) { return Math.exp(-0.5 * ((x - m) / sd) * ((x - m) / sd)) / (sd * Math.sqrt(2 * Math.PI)); }
+    function dataPdf(x) { return mix.reduce(function (a, c) { return a + c.w * normpdf(x, c.m, c.sd); }, 0); }
+
+    // q(x_t) under (star): convolution of scaled data with N(0,1-abar).
+    // For a Gaussian mixture, x_t is a mixture with mean sqrt(abar)*m, var abar*sd^2 + (1-abar).
+    function qtPdf(x, ab) {
+      var sa = Math.sqrt(ab);
+      return mix.reduce(function (a, c) {
+        var m = sa * c.m, v = ab * c.sd * c.sd + (1 - ab);
+        return a + c.w * normpdf(x, m, Math.sqrt(v));
+      }, 0);
+    }
+
+    var xs = d3.range(-4, 4.0001, 0.04);
+    var x = d3.scaleLinear().domain([-4, 4]).range([0, iw]);
+    var maxY = d3.max(xs, function (v) { return dataPdf(v); }) * 1.08;
+    var y = d3.scaleLinear().domain([0, maxY]).range([ih, 0]);
+
+    // axis (x only, light)
+    g.append("g").attr("transform", "translate(0," + ih + ")")
+      .call(d3.axisBottom(x).ticks(7).tickSize(4))
+      .call(function (sel) { sel.selectAll("text").attr("fill", "#777777").style("font-size", "10px");
+                             sel.selectAll("line,path").attr("stroke", "#cccccc"); });
+
+    var area = d3.area().x(function (d) { return x(d); }).y0(ih).y1(function (d) { return y(d.v); }).curve(d3.curveBasis);
+    var line = d3.line().x(function (d) { return x(d); }).y(function (d) { return y(d.v); }).curve(d3.curveBasis);
+
+    // static reference curves: data (faint) and N(0,1) prior (dashed)
+    var dataData = xs.map(function (v) { return { 0: v, v: dataPdf(v), x: v }; });
+    function packed(fn, ab) { return xs.map(function (v) { return { x: v, v: fn(v, ab) }; }); }
+
+    g.append("path").datum(xs.map(function (v) { return { x: v, v: dataPdf(v) }; }))
+      .attr("fill", "none").attr("stroke", "#161616").attr("stroke-width", 1).attr("stroke-opacity", 0.35)
+      .attr("d", d3.line().x(function (d) { return x(d.x); }).y(function (d) { return y(d.v); }).curve(d3.curveBasis));
+
+    var priorPath = g.append("path").datum(xs.map(function (v) { return { x: v, v: normpdf(v, 0, 1) }; }))
+      .attr("fill", "none").attr("stroke", "#777777").attr("stroke-width", 1.4)
+      .attr("stroke-dasharray", "4 3")
+      .attr("d", d3.line().x(function (d) { return x(d.x); }).y(function (d) { return y(d.v); }).curve(d3.curveBasis));
+
+    var fillPath = g.append("path").attr("fill", "#34658e").attr("fill-opacity", 0.16);
+    var curPath = g.append("path").attr("fill", "none").attr("stroke", "#34658e").attr("stroke-width", 2.2);
+
+    function render(t) {
+      var ab = SCHED.abar[t];
+      var d = xs.map(function (v) { return { x: v, v: qtPdf(v, ab) }; });
+      fillPath.attr("d", d3.area().x(function (p) { return x(p.x); }).y0(ih).y1(function (p) { return y(p.v); }).curve(d3.curveBasis)(d));
+      curPath.attr("d", d3.line().x(function (p) { return x(p.x); }).y(function (p) { return y(p.v); }).curve(d3.curveBasis)(d));
+      d3.select("#morph-readout").text("t = " + t + "   ·   ᾱ = " + ab.toFixed(3));
+      d3.select("#morph-slider").property("value", t);
+    }
+
+    var slider = document.getElementById("morph-slider");
+    var playBtn = document.getElementById("morph-play");
+    var timer = null, cur = 0;
+    slider.addEventListener("input", function () { stop(); cur = +this.value; render(cur); });
+    playBtn.addEventListener("click", function () {
+      if (timer) { stop(); return; }
+      if (cur >= T) cur = 0;
+      playBtn.textContent = "Pause";
+      timer = d3.interval(function () {
+        cur += 10;
+        if (cur >= T) { cur = T; render(cur); stop(); return; }
+        render(cur);
+      }, 28);
+    });
+    function stop() { if (timer) { timer.stop(); timer = null; } playBtn.textContent = "Play"; }
+    render(0);
+  })();
+
+  // ════════════════ FIGURE 3: schedule plots ════════════════
+  (function scheduleFig() {
+    var ID = "schedule-canvas";
+    if (!document.getElementById(ID)) return;
+    var H = 260, M = { t: 14, r: 14, b: 30, l: 34 };
+    var s = makeSvg(ID, H);
+    var iw = s.w - M.l - M.r, ih = s.h - M.t - M.b;
+    var g = s.svg.append("g").attr("transform", "translate(" + M.l + "," + M.t + ")");
+
+    var x = d3.scaleLinear().domain([0, T]).range([0, iw]);
+    var y = d3.scaleLinear().domain([0, 1]).range([ih, 0]);
+
+    g.append("g").attr("transform", "translate(0," + ih + ")")
+      .call(d3.axisBottom(x).ticks(6).tickSize(4))
+      .call(function (sel) { sel.selectAll("text").attr("fill", "#777777").style("font-size", "10px");
+                             sel.selectAll("line,path").attr("stroke", "#cccccc"); });
+    g.append("g").call(d3.axisLeft(y).ticks(5).tickSize(4))
+      .call(function (sel) { sel.selectAll("text").attr("fill", "#777777").style("font-size", "10px");
+                             sel.selectAll("line,path").attr("stroke", "#cccccc"); });
+    g.append("text").attr("x", iw).attr("y", ih + 24).attr("text-anchor", "end")
+      .attr("fill", "#777777").style("font-size", "10px").text("timestep t");
+
+    var ts = d3.range(0, T + 1, 5);
+    var line = d3.line().x(function (d) { return x(d.t); }).y(function (d) { return y(d.v); });
+    function series(arr, scale) { return ts.map(function (t) { return { t: t, v: (arr[t] * (scale || 1)) }; }); }
+
+    var paths = {
+      sqrtAbar: g.append("path").attr("fill", "none").attr("stroke", "#161616").attr("stroke-width", 2.4),
+      abar:     g.append("path").attr("fill", "none").attr("stroke", "#34658e").attr("stroke-width", 2).attr("stroke-opacity", 0.9),
+      alpha:    g.append("path").attr("fill", "none").attr("stroke", "#777777").attr("stroke-width", 1.6),
+      beta:     g.append("path").attr("fill", "none").attr("stroke", "#555555").attr("stroke-width", 1.6).attr("stroke-dasharray", "4 3")
+    };
+
+    function draw(kind) {
+      var sch = buildSchedule(kind);
+      // beta is tiny (<=0.02); scale by 1/BETAT so it's visible on [0,1].
+      paths.sqrtAbar.datum(ts.map(function (t) { return { t: t, v: Math.sqrt(sch.abar[t]) }; })).attr("d", line);
+      paths.abar.datum(ts.map(function (t) { return { t: t, v: sch.abar[t] }; })).attr("d", line);
+      paths.alpha.datum(ts.map(function (t) { return { t: t, v: sch.alpha[t] }; })).attr("d", line);
+      paths.beta.datum(ts.map(function (t) { return { t: t, v: Math.min(1, sch.beta[t] / BETAT) }; })).attr("d", line);
+    }
+
+    var bL = document.getElementById("schedule-linear");
+    var bC = document.getElementById("schedule-cosine");
+    function setActive(which) {
+      bL.setAttribute("aria-pressed", which === "linear");
+      bC.setAttribute("aria-pressed", which === "cosine");
+    }
+    bL.addEventListener("click", function () { draw("linear"); setActive("linear"); });
+    bC.addEventListener("click", function () { draw("cosine"); setActive("cosine"); });
+    draw("linear"); setActive("linear");
+  })();
+
+  // ════════════════ FIGURE 4: reverse sampling (2D) ════════════════
+  (function reverseFig() {
+    var ID = "reverse-canvas";
+    if (!document.getElementById(ID)) return;
+    var H = 300, P = 16;
+    var s = makeSvg(ID, H);
+    var N = 320;
+
+    var dom = 2.6;
+    var x = d3.scaleLinear().domain([-dom, dom]).range([P, s.w - P]);
+    var y = d3.scaleLinear().domain([-dom, dom]).range([s.h - P, P]);
+
+    // We model a *trained* sampler. Rather than a real network, we use the exact
+    // posterior mean toward the nearest data mode — a faithful stand-in for a
+    // well-trained eps_theta, so the visual matches Algorithm 2's dynamics.
+    var rTarget = rng(11);
+    var targets = twoMoons(N, rTarget);   // the data shape we generate toward
+
+    var seedState = 1;
+    var gN, state, cur;
+
+    function reseed() {
+      gN = makeGauss(rng(seedState++));
+      // x_T ~ N(0,I)
+      state = d3.range(N).map(function () { return [gN(), gN()]; });
+      cur = T;
+    }
+
+    var dots = s.svg.append("g").selectAll("circle")
+      .data(d3.range(N)).enter().append("circle")
+      .attr("r", 2.6)
+      .attr("fill", function (i) { return (i % 2 === 0) ? "#34658e" : "#161616"; })
+      .attr("fill-opacity", 0.72);
+
+    function render() {
+      dots.attr("cx", function (i) { return x(state[i][0]); })
+          .attr("cy", function (i) { return y(state[i][1]); });
+      d3.select("#reverse-readout").text("t = " + cur);
+      d3.select("#reverse-slider").property("value", cur);
+    }
+
+    // One reverse step at timestep t: x_{t-1} = (1/sqrt(alpha))(x - beta/sqrt(1-abar) * eps) + sigma z
+    // We estimate eps from the "predicted x0" = assigned target mode, via (star):
+    //   eps_hat = (x - sqrt(abar) x0) / sqrt(1-abar)
+    function step() {
+      if (cur <= 0) return false;
+      var t = cur;
+      var a = SCHED.alpha[t], b = SCHED.beta[t], ab = SCHED.abar[t];
+      var sa = Math.sqrt(ab), sn = Math.sqrt(1 - ab);
+      var invSqrtA = 1 / Math.sqrt(a);
+      var sigma = Math.sqrt(b);
+      for (var i = 0; i < N; i++) {
+        var x0 = targets[i];                                  // stand-in for predicted clean point
+        var epsx = (state[i][0] - sa * x0[0]) / sn;           // implied noise from (star)
+        var epsy = (state[i][1] - sa * x0[1]) / sn;
+        var mx = invSqrtA * (state[i][0] - (b / sn) * epsx);  // posterior mean (Algorithm 2)
+        var my = invSqrtA * (state[i][1] - (b / sn) * epsy);
+        var zx = (t > 1) ? gN() : 0, zy = (t > 1) ? gN() : 0;
+        state[i][0] = mx + sigma * zx;
+        state[i][1] = my + sigma * zy;
+      }
+      cur = t - 1;
+      return true;
+    }
+
+    var slider = document.getElementById("reverse-slider");
+    var playBtn = document.getElementById("reverse-play");
+    var resetBtn = document.getElementById("reverse-reset");
+    var timer = null;
+
+    playBtn.addEventListener("click", function () {
+      if (timer) { stop(); return; }
+      if (cur <= 0) reseed();
+      playBtn.textContent = "Pause";
+      timer = d3.interval(function () {
+        // take several reverse steps per frame for speed
+        var alive = true;
+        for (var k = 0; k < 12 && alive; k++) alive = step();
+        render();
+        if (!alive || cur <= 0) { stop(); }
+      }, 30);
+    });
+    resetBtn.addEventListener("click", function () { stop(); reseed(); render(); });
+    // Slider here is a read-only progress indicator; dragging re-seeds to that depth is
+    // not well-defined for a stochastic sampler, so we snap it back on input.
+    slider.addEventListener("input", function () { this.value = cur; });
+
+    function stop() { if (timer) { timer.stop(); timer = null; } playBtn.textContent = "Generate"; }
+
+    reseed(); render();
+  })();
+
+})();
+</script>
+
+</body>
+</html>

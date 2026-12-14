@@ -39,27 +39,25 @@ body { font-family: 'Patrick Hand', cursive; color: var(--ink); -webkit-font-smo
   text-shadow: 0 1px 0 rgba(255,255,255,0.5); }
 .tagline { font-size: 15px; color: #6b6760; margin-top: 5px; }
 .topbar-tools {
-  pointer-events: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  pointer-events: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
+  background: rgba(255,255,255,0.92); color: #161616;
+  padding: 6px 12px;
+  font-family: Palatino, Georgia, serif;
 }
 .status {
-  pointer-events: auto; display: flex; align-items: center; gap: 9px;
-  background: var(--paper); border: 2px solid var(--ink); border-radius: 30px;
-  padding: 7px 14px; box-shadow: 2px 2px 0 rgba(43,42,40,0.15); font-size: 14px;
+  display: flex; align-items: center; gap: 9px;
+  font-size: 14px;
 }
-.status .divider { width: 1px; height: 15px; background: #d8d0c2; }
-.status .hint { color: var(--muted); }
-#time-label { color: #6b6760; text-transform: lowercase; }
+.status .divider { width: 1px; height: 15px; background: #aaa; }
 
-/* ---------- the way outside (js/main.js, js/outside.js) ---------- */
-.outside-bar { display: flex; gap: 8px; pointer-events: auto; }
-.outside-bar[hidden], .outside-bar .pill[hidden] { display: none; }
-.outside-bar .pill {
-  font: inherit; font-size: 14px; color: var(--ink); cursor: pointer;
-  background: var(--paper); border: 2px solid var(--ink); border-radius: 30px;
-  padding: 6px 14px; box-shadow: 2px 2px 0 rgba(43,42,40,0.15);
+/* The way outside, including the separate trail on smaller devices. */
+.outside-bar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 14px; }
+.outside-bar button, #trail-link {
+  font: inherit; font-size: 16px; color: inherit; cursor: pointer;
+  background: none; border: none; padding: 5px 0;
+  text-decoration: underline; text-underline-offset: 3px;
+  white-space: nowrap;
 }
-.outside-bar .pill:hover { background: #fff; }
-.outside-bar .pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #veil { position: fixed; inset: 0; z-index: 50; background: #0e110d; opacity: 0; pointer-events: none; transition: opacity .45s ease; }
 #veil.on { opacity: 1; pointer-events: auto; }
 /* outdoors the name and the line under it stand on the forest, not on the room's pale wall */
@@ -152,7 +150,7 @@ body.outdoors .name, body.outdoors .tagline { color: #efe9da; text-shadow: 0 1px
   .grid { grid-template-columns: 1fr; }
   .name { font-size: 24px; }
   #topbar { padding: 14px; gap: 8px; }
-  .status .hint, .status .divider { display: none; }
+  .status .hint, .status .divider, .tagline { display: none; }
 }
 
 /* ===================================================================== */

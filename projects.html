@@ -1,75 +1,11 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Projects — Krutharth Vaddiyar</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Comfortaa:ital@0;1&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500&family=Noto+Sans+Telugu:wght@400;500&family=Playfair+Display:wght@400;500&family=Space+Grotesk:wght@300;400;500&display=swap" rel="stylesheet">    <link rel="stylesheet" href="styles.css">
-    <link rel="stylesheet" href="styles.css">
-    <link rel="icon" href="favi.png">
-        <link rel="icon" href="https://github.com/krth-v/krth-v.github.io/blob/ecbc4a5db78238618f6a41c30d466b92fcb93db5/sun.jpg">
-
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="0; url=work.html#projects">
+  <link rel="icon" href="favi.png">
+  <title>Projects · Krutharth Vaddiyar</title>
 </head>
-<body>
-    <div class="grain"></div>
-    
-    <header>
-        <div class="name-container">
-             <h1 class="name">
-                <span href="" class="letter-group" data-telugu="కృ">Kru</span><span href="" class="letter-group" data-telugu="థ">tha</span><span href="" class="letter-group" data-telugu="ర్థ్">rth</span>
-                <span href=""class="space">&nbsp;</span>
-                <span href=""class="letter-group" data-telugu="వా">Va</span><span href="" class="letter-group" data-telugu="ద్ది">ddi</span><span href="" class="letter-group" data-telugu="యా">ya</span><span  href="" class="letter-group" data-telugu="ర్">r</span>
-            </h1>
-        </div>
-        </div>
-        <nav class="nav-links">
-            <a href="index.html">Home</a>
-            <a href="blog.html">Blog</a>
-            <a href="contact.html">Contact</a>
-        </nav>
-    </header>
-
-    <div class="page-header">
-        <h1>Projects</h1>
-    </div>
-
-    <main class="page-content">
-        <div class="projects-grid">
-            <article class="project-card">
-                <h3>Gravitational Wave Project</h3>
-                <p>Coming soon... will probably finish with this by the end of March</p>
-            </article>
-        </div>
-    </main>
-
-<script>
-        document.querySelectorAll('.letter-group').forEach(span => {
-            let timeoutId = null;
-            const originalText = span.textContent;
-            const teluguText = span.dataset.telugu;
-
-            span.addEventListener('mouseenter', () => {
-                if (timeoutId) {
-                    clearTimeout(timeoutId);
-                    timeoutId = null;
-                }
-                span.textContent = teluguText;
-                span.classList.add('telugu-active');
-            });
-
-            span.addEventListener('mouseleave', () => {
-                timeoutId = setTimeout(() => {
-                    span.textContent = originalText;
-                    span.classList.remove('telugu-active');
-                }, 1000);
-            });
-        });
-
-        document.addEventListener('DOMContentLoaded', () => {
-            document.body.classList.add('loaded');
-        });
-    </script>
-</body>
+<body><a href="work.html#projects">Projects</a></body>
 </html>

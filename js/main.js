@@ -9,39 +9,33 @@ import { detectCaps } from './caps.js';
 import { currentSolarState } from './solar.js';
 import { buildBookReader } from './bookReader.js';
 
-// ---------- placeholder content ----------
 const POSTS = [
-  { title: 'On counting things that refuse to be counted', date: 'placeholder', excerpt: 'A short note on a problem that wouldn’t leave me alone.' },
-  { title: 'A morning with the wood ducks', date: 'placeholder', excerpt: 'What the pond taught me before my 9am.' },
-  { title: 'Why I keep a paper notebook', date: 'placeholder', excerpt: 'Friction, on purpose.' },
+  { title: 'The Mathematics of Diffusion Models', date: 'June 2026', href: 'blog-diffusion-models.html',
+    excerpt: 'How do you turn pure noise into a photograph?' },
 ];
 const PROJECTS = [
-  { name: 'Project One', desc: 'Short placeholder description of what it does.', tag: 'math · tooling' },
-  { name: 'Project Two', desc: 'Short placeholder description of what it does.', tag: 'web · visualization' },
-  { name: 'Project Three', desc: 'Short placeholder description of what it does.', tag: 'research' },
-  { name: 'Project Four', desc: 'Short placeholder description of what it does.', tag: 'for fun' },
+  { name: 'A cabin in the forest', tag: 'Three.js', href: 'forest.html?hud=0',
+    desc: 'A procedurally generated forest. Follow the trail and listen for birds. The animals you encounter change with each visit.' },
 ];
 const LINKS = [
-  { label: 'Email', handle: 'kv0980@princeton.edu' },
-  { label: 'GitHub', handle: '@handle' },
-  { label: 'Twitter / X', handle: '@handle' },
-  { label: 'LinkedIn', handle: '/in/handle' },
-  { label: 'eBird', handle: 'profile' },
+  { label: 'Email', handle: 'kv0980@princeton.edu', href: 'mailto:kv0980@princeton.edu' },
+  { label: 'GitHub', handle: '@krth-v', href: 'https://github.com/krth-v' },
+  { label: 'Website', handle: 'Krutharth Vaddiyar', href: 'index.html' },
 ];
 
 function injectContent() {
   const blog = document.getElementById('blog-list');
   if (blog) blog.innerHTML = POSTS.map(p => `
-    <a class="card" href="#" onclick="return false">
+    <a class="card" href="${p.href}">
       <div class="c-top"><div class="c-title">${p.title}</div><div class="c-date">${p.date}</div></div>
       <div class="c-ex">${p.excerpt}</div></a>`).join('');
   const grid = document.getElementById('projects-grid');
   if (grid) grid.innerHTML = PROJECTS.map(p => `
-    <a class="card" href="#" onclick="return false">
+    <a class="card" href="${p.href}">
       <div class="c-title">${p.name}</div><div class="c-ex">${p.desc}</div><div class="c-tag">${p.tag}</div></a>`).join('');
   const links = document.getElementById('links-list');
   if (links) links.innerHTML = LINKS.map(l => `
-    <a class="card linkrow" href="#" onclick="return false">
+    <a class="card linkrow" href="${l.href}">
       <span class="l-label">${l.label}</span><span class="l-handle">${l.handle} →</span></a>`).join('');
 }
 
@@ -248,6 +242,8 @@ function init() {
   // (`join`: whether the forest is brought into the window; a page asked for with ?join=0 keeps the flat sky. It is
   // built a few milliseconds at a time between the room's frames, and only on the high tier: see js/outside.js)
   bindOutside();
+  // Phones and integrated GPUs load the trail separately to keep only one scene in memory.
+  if (caps.tier !== 'high') document.getElementById('trail-link').hidden = false;
   import('./outside.js').then((module) => {
     outside = module.createOutside({ renderer, scene, camera, post, glass: room.glass, join: !/[?&]join=0(&|$)/.test(window.location.search),
       onReady: outsideArrived, onFail: outsideLost });

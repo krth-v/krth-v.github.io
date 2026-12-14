@@ -1,0 +1,52 @@
+header, .toc, article, figure, hr { margin: 2em 0; }
+.byline, .references, .fig-sub, .fig-note { font-size: 0.92em; color: #505050; }
+h2, h3 { margin: 1.8em 0 0.65em; scroll-margin-top: 1em; }
+h2 { font-size: 1.45em; }
+h3 { font-size: 1.2em; }
+ul { padding-left: 1.25em; }
+hr { border: 0; border-top: 1px solid #ccc; }
+.toc ul { margin: 0 0 0.75em; }
+.toc-part, .callout-label, .fig-title { font-weight: bold; }
+.callout { margin: 1.5em 0; padding-left: 1em; border-left: 2px solid #bbb; }
+.callout-label { margin-bottom: 0.5em; }
+.part-divider {
+  margin-top: 3em;
+  padding-top: 1em;
+  border-top: 1px solid #ccc;
+  font-style: italic;
+}
+
+/* Keep wide equations scrollable within the text column. */
+mjx-container[display="true"] {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.4em 0;
+  max-width: 100%;
+}
+.key-eq { background: #f6f6f6; padding: 0 0.6em; overflow-x: auto; margin: 1em 0; }
+
+figure { font-size: 0.95em; }
+.fig-canvas-wrap { margin: 1em 0; }
+.fig svg { display: block; width: 100%; height: auto; overflow: visible; }
+.fig-controls, .fig-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5em 1em;
+}
+.fig-btn {
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  padding: 0.3em 0;
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+.fig-btn[aria-pressed="true"] { font-weight: bold; text-decoration: none; }
+.fig-slider { flex: 1; min-width: 7em; accent-color: #333; }
+.fig-readout { font-variant-numeric: tabular-nums; min-width: 4em; }
+.fig-legend, .fig-note { margin-top: 0.6em; }
+.fig-legend { font-size: 0.9em; }
+.fig-legend i { display: inline-block; width: 0.8em; height: 0.8em; margin-right: 0.4em; }
