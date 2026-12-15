@@ -201,8 +201,23 @@ export function createPost(renderer, U, opts) {
     blurMat.uniforms.tMap.value = via.texture; blurMat.uniforms.uStep.value.set(0, 1 / h); draw(blurMat, from);
   };
 
+  // The room reserves the view at the window once. Keep the same
+  // projection and texel size while the window slides into view.
+  const windowTargets = [sceneTarget, shaftTarget, ...bloom];
+  function clipTarget(target, box) {
+    target.scissorTest = !!box && (box.x > 0 || box.y > 0 || box.z < 1 || box.w < 1);
+    if (!target.scissorTest) return;
+    const w = target.width, h = target.height;
+    const x = Math.floor(w * box.x), y = Math.floor(h * box.y);
+    target.scissor.set(x, y, Math.ceil(w * box.z) - x, Math.ceil(h * box.w) - y);
+  }
+
   // `into`: a target of someone else's to draw the composite into, as light, in place of the finished picture on the canvas
-  function render(scene, camera, into = null) {
+  function render(scene, camera, into = null, clip = null) {
+    if (clip || sceneTarget.scissorTest) {
+      for (const target of windowTargets) clipTarget(target, clip);
+      if (into) clipTarget(into, clip);
+    }
     renderer.setRenderTarget(sceneTarget);
     renderer.render(scene, camera);
 

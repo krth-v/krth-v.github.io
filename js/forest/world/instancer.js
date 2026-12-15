@@ -35,8 +35,8 @@ const byDistance = (a, b) => a.d - b.d;
 
 // How far a kind's geometry reaches from its root at scale 1: sideways, down and up. The roots count as
 // well as the positions: between two levels a vertex is somewhere on the way to its root.
-function extent(geometries) {
-  let spread = 0, low = 0, high = 0;
+function extent(geometries, shade = null) {
+  let spread = 0, low = Infinity, high = -Infinity;
   for (const geometry of geometries) {
     for (const name of ['position', 'aRoot']) {
       const attribute = geometry.getAttribute(name);
@@ -48,7 +48,28 @@ function extent(geometries) {
       }
     }
   }
-  return { spread: Math.sqrt(spread), low, high };
+  // STONE_VERT projects a shadow by the stone's height times the
+  // sun's slope, clamped to 1 / 0.2. Include it even at the lowest sun.
+  let shadow = 0;
+  if (shade) {
+    const wind = shade.getAttribute('aWind');
+    for (let i = 0; i < wind.count; i++) shadow = Math.max(shadow, 5 * wind.getX(i));
+  }
+  return { spread: Math.sqrt(spread) + shadow, low, high };
+}
+
+// Keep one upload per changed attribute. A hidden mesh may still have a
+// pending range from its last update, which must survive until it is drawn.
+function upload(attribute, start, end) {
+  if (end <= start) return;
+  const pending = attribute.updateRanges[0];
+  const first = start * attribute.itemSize, last = end * attribute.itemSize;
+  if (pending) {
+    const until = Math.max(last, pending.start + pending.count);
+    pending.start = Math.min(first, pending.start);
+    pending.count = until - pending.start;
+  } else attribute.addUpdateRange(first, last - first);
+  attribute.needsUpdate = true;
 }
 
 // One kind of plant: every instance of it, bucketed into ground cells, with one
@@ -59,7 +80,6 @@ export class InstanceSet {
   // and `gone`, this device uses (budget.js).
   constructor({ archetype, records, materials, scene, hand = 1, tail = 1, slope = null }) {
     this.name = archetype.name;
-    this.projectedShade = !!archetype.shade;
     this.lod = archetype.lod;
     this.max = archetype.max;
     this.gone = archetype.max + (archetype.gone - archetype.max) * tail;
@@ -109,11 +129,6 @@ export class InstanceSet {
       if (late > cell.late) cell.late = late;         // the latest plant in it: until that one is over, the cell is not at rest
       cell.low = Math.min(cell.low, _p.y); cell.high = Math.max(cell.high, _p.y);
     });
-    // a cell's own stretch of the buffers, for copying it whole
-    for (const c of this.cells) {
-      c.matrix = this.matrix.subarray(c.start * 16, (c.start + c.count) * 16);
-      c.extra = this.extra.subarray(c.start * 4, (c.start + c.count) * 4);
-    }
     const half = archetype.height * 1.3 / 2;
     // A cell is culled as a sphere. It has to cover what its plants reach sideways (a lying
     // log, half its length) and the rise and fall of the ground across the cell (2 m).
@@ -122,6 +137,8 @@ export class InstanceSet {
     this.cellLift = half;
     // what one plant of this kind reaches, measured on every level it is drawn at
     this.span = extent([...(archetype.solid || []), ...(archetype.foliage || []), ...(archetype.limbs || [])].filter(Boolean));
+    this.span.low = Math.min(0, this.span.low);
+    this.span.high = Math.max(0, this.span.high);
     // That sphere stands on the cell's first plant, and holds for plants within a few metres of its height. A
     // cell whose plants stand over a greater range of heights than that (what hangs from the limbs of a tree at any
     // height, what is set on a snag, a cell on a ravine's side) is given a sphere of its own, round the middle of
@@ -140,7 +157,7 @@ export class InstanceSet {
     // `add(li)` lists what level li draws: [geometry, material, draw order, whether it is wood].
     // `lod` is the distances at which the part's levels end. A kind gives one list for both parts, unless its
     // foliage has fewer levels than its wood and changes at a distance of its own (`lodLeaf`: plants/alder.js).
-    const part = (count, lod, shares, scale, cross, add) => {
+    const part = (count, lod, shares, scale, cross, foliage, add) => {
       if (!count) return null;
       const share = [(shares?.[0] ?? HAND) * scale, (shares?.[1] ?? HAND) * scale];
       if (lod.length > 1 && lod[0] * (1 + share[0]) > lod[1]) throw new Error(`${archetype.name} starts its second hand-over before the first is done`);
@@ -160,7 +177,15 @@ export class InstanceSet {
           meshes.push(mesh);
           scene.add(mesh);
         }
-        return { matrix, extra, meshes, used: 0 };
+        // A trunk, its crown and the distant crown can all have very different bounds.
+        // Keep a hanging crown's true lower edge, including its vertices' LOD roots.
+        const span = extent(meshes.map(m => m.geometry), foliage ? null : archetype.shade?.[li]);
+        // Trunks and limbs share a material and a draw order. Three caches
+        // their first bounding spheres as the tie-breaker. Keep the original
+        // whole-tree bounds for that draw so their seams sort identically.
+        const paired = !!archetype.limbs?.[li];
+        return { matrix, extra, meshes, span, paired, pad: foliage ? STRAY : 0.005, used: 0,
+          source: new Uint32Array(n), first: n, end: 0, firstFade: n, endFade: 0 };
       });
       return { levels, share, cross: cross || [], lod };
     };
@@ -168,13 +193,13 @@ export class InstanceSet {
     // first, then the ground (order 8, set by the forest). This GPU can only skip
     // a pixel that something nearer has already covered, and it cannot tell that a
     // cut-out card covers one until the card has been shaded.
-    this.wood = part(archetype.solid?.length, this.lod, archetype.handWood ?? [HAND_WOOD, HAND_WOOD], 1, null, (li) => {
+    this.wood = part(archetype.solid?.length, this.lod, archetype.handWood ?? [HAND_WOOD, HAND_WOOD], 1, null, false, (li) => {
       const draws = [[archetype.solid[li], materials.solid, li / 10, true]];
       // a stone's shadow on the ground (plants/stones.js): it darkens what lies there, so it is drawn after all of it
       if (archetype.shade?.[li]) draws.push([archetype.shade[li], materials.shade, 9, true]);
       return draws;
     });
-    this.leaf = part(archetype.foliage?.length, archetype.lodLeaf ?? this.lod, archetype.hand, hand, archetype.cross, (li) => {
+    this.leaf = part(archetype.foliage?.length, archetype.lodLeaf ?? this.lod, archetype.hand, hand, archetype.cross, true, (li) => {
       const rank = li + (archetype.order || 0) / 100, geometry = archetype.foliage[li], draws = [];
       if (archetype.limbs?.[li]) draws.push([archetype.limbs[li], materials.solid, li / 10, true]);      // limbs go when their boughs do
       if (materials.foliageDepth) draws.push([geometry, materials.foliageDepth, 2 + rank / 10, false]);
@@ -182,6 +207,9 @@ export class InstanceSet {
       return draws;
     });
     this.parts = [this.wood, this.leaf].filter(Boolean);
+    // At a frustum edge just the crown or just the trunk can be visible.
+    // Count either once in the diagnostics.
+    this.trunkDrawn = this.wood && this.leaf ? new Uint8Array(n) : null;
     if (this.late && this.parts.some((p) => p.lod.length !== 1)) throw new Error(`${archetype.name} has late plants, and only a kind with two detail levels can`);
     this.levels = this.parts.flatMap((p) => p.levels);            // every level of every part, for the budget's count
   }
@@ -194,24 +222,55 @@ export class InstanceSet {
   // or missing in a close-up of the thrush.
   // Cells crossing a frustum plane get a finer test against each plant's upright
   // bounds, including its roots, sway and ground shear. Cells wholly in view can
-  // still copy a level at once. The close-up check sets each=false for its reference.
+  // still skip all individual distance and frustum tests. The close-up check sets each=false for its reference.
   update(eye, frustum, zoom, lodScale, each = true) {
-    const { matrix, extra, pos, parts, scale, span, late, tilt } = this;
+    const { matrix, extra, pos, parts, scale, late, tilt } = this;
     const planes = frustum.planes;
     const cx = eye.x, cy = eye.y, cz = eye.z;
     const full = this.max, gone = this.gone;
     // What the vertex shader is told (forestPlace in light/shared.js): `still`, which is 1 for a plant at
     // rest in its level and falls to 0 as it turns into the next, and `size`, its share of its own size
     // at its limit.
-    const put = (level, i, still, size) => {
-      const k = level.used, dst = level.matrix.array, a = k * 16, b = i * 16;
-      for (let j = 0; j < 16; j += 1) dst[a + j] = matrix[b + j];
-      const ext = level.extra.array;
-      ext[k * 4] = extra[i * 4]; ext[k * 4 + 1] = extra[i * 4 + 1]; ext[k * 4 + 2] = still; ext[k * 4 + 3] = size;
-      level.used = k + 1;
+    const put = (level, i, still, size, clip) => {
+      if (clip) {
+        const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+        const first = level.seedBounds;
+        const span = first ? this.span : level.span;
+        const s = scale[i] * (first ? 1 : size), radius = span.spread * s;
+        const lift = tilt ? tilt[i] * radius : 0;
+        const low = y + span.low * s - lift, high = y + span.high * s + lift;
+        for (let k = 0; k < 6; k++) {
+          if (!(clip & (1 << k))) continue;
+          const n = planes[k].normal;
+          // Support of the upright cylinder along this plane's normal.
+          const d = n.x * x + n.z * z + planes[k].constant + n.y * (n.y > 0 ? high : low);
+          const reach = first ? radius + STRAY : radius * Math.sqrt(n.x * n.x + n.z * n.z) + level.pad;
+          if (d < -reach) return false;
+        }
+      }
+      const k = level.used++, ext = level.extra.array, offset = k * 4;
+      // Most plants stay in the same slot as the walker takes a step. A
+      // change in distance only affects their hand-over and size, not the
+      // transform, phase or tint. Zero denotes a slot never used before.
+      if (level.source[k] !== i + 1) {
+        level.source[k] = i + 1;
+        const dst = level.matrix.array, a = k * 16, b = i * 16;
+        for (let j = 0; j < 16; j++) dst[a + j] = matrix[b + j];
+        ext[offset] = extra[i * 4]; ext[offset + 1] = extra[i * 4 + 1];
+        level.first = Math.min(level.first, k);
+        level.end = k + 1;
+      } else if (ext[offset + 2] === Math.fround(still) && ext[offset + 3] === Math.fround(size)) return true;
+      ext[offset + 2] = still; ext[offset + 3] = size;
+      level.firstFade = Math.min(level.firstFade, k);
+      level.endFade = k + 1;
+      return true;
     };
     for (const p of parts) {
-      for (const level of p.levels) level.used = 0;
+      for (const level of p.levels) {
+        level.seedBounds = level.paired && !level.meshes[0].boundingSphere;
+        level.used = level.end = level.endFade = 0;
+        level.first = level.firstFade = this.count;
+      }
       p.d0 = (p.lod[0] ?? Infinity) * lodScale; p.d1 = (p.lod[1] ?? Infinity) * lodScale;        // where each level ends
       p.e0 = p.d0 * (1 + p.share[0]); p.e1 = p.d1 * (1 + p.share[1]);      // where each hand-over is done
     }
@@ -223,7 +282,7 @@ export class InstanceSet {
       const ddx = cell.x - cx, ddz = cell.z - cz;
       cell.d = Math.sqrt(ddx * ddx + ddz * ddz);          // (Math.hypot is twelve times as slow here, for 3,900 cells a frame)
       if ((cell.d - this.cellRadius) * zoom > gone) continue;
-      // Interior cells still copy as one block. At the silhouette only test the planes that
+      // Interior cells have no clip planes. At the silhouette only test the planes that
       // cut the cell, so the GPU can skip individual plants outside the viewport.
       let mask = 0, outside = false;
       for (let k = 0; k < 6; k++) {
@@ -232,16 +291,15 @@ export class InstanceSet {
         if (d < cell.r) mask |= 1 << k;
       }
       if (outside) continue;
-      // A stone's shadow can extend past its measured mesh at low sun.
-      cell.clip = each && !this.projectedShade ? mask : 0;
+      cell.clip = each ? mask : 0;
       visible.push(cell);
     }
     visible.sort(byDistance);
     const HALF = CELL * 0.7072;                                                // from a cell's middle to its corner
     let drawn = 0;
     for (const cell of visible) {
-      // Most cells hold plants that are all at rest in one level, and whole: such a cell is copied in one
-      // piece. `near` and `far` bound how far from the eye any plant in the cell can stand.
+      // Most cells hold plants that are all at rest in one level, and whole: these need no individual
+      // tests. `near` and `far` bound how far from the eye any plant in the cell can stand.
       const near = Math.max(0, cell.d - HALF), tall = Math.max(Math.abs(cell.low - cy), Math.abs(cell.high - cy)), far = Math.sqrt((cell.d + HALF) * (cell.d + HALF) + tall * tall);
       const a = near * zoom, b = far * zoom, whole = b <= full;
       for (const p of parts) {
@@ -253,28 +311,12 @@ export class InstanceSet {
         else if (last === 2 && a >= p.e1) rest = 2;
         if (rest >= 0 && !cell.clip) {
           const level = levels[rest];
-          level.matrix.array.set(cell.matrix, level.used * 16);
-          level.extra.array.set(cell.extra, level.used * 4);
-          level.used += cell.count;
+          for (let i = cell.start, end = cell.start + cell.count; i < end; i++) put(level, i, 1, 1, 0);
           if (p === parts[0]) drawn += cell.count;
           continue;
         }
         for (let i = cell.start, end = cell.start + cell.count; i < end; i += 1) {
           const dx = pos[i * 3] - cx, dy = pos[i * 3 + 1] - cy, dz = pos[i * 3 + 2] - cz;
-          if (cell.clip) {
-            const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2], s = scale[i];
-            // a plant that lies as the ground does is sheared by the ground's slope (above): an end of it stands
-            // that much higher, and the other that much lower, than its geometry says (a drift log 12 m long, on a bank)
-            const lift = tilt ? tilt[i] * span.spread * s : 0;
-            const low = y + span.low * s - lift, high = y + span.high * s + lift, r = span.spread * s + STRAY;
-            let k = 0;
-            for (; k < 6; k += 1) {
-              if (!(cell.clip & (1 << k))) continue;
-              const n = planes[k].normal;                                        // it points into the view
-              if (n.x * x + n.z * z + planes[k].constant + n.y * (n.y > 0 ? high : low) < -r) break;
-            }
-            if (k < 6) continue;
-          }
           const e = Math.sqrt(dx * dx + dy * dy + dz * dz) * zoom;               // how far off it is, as seen
           let size = 1;
           if (e > full) {
@@ -282,7 +324,6 @@ export class InstanceSet {
             size = (ends - e) / (ends - full);
             if (size < LEAST) continue;
           }
-          if (p === parts[0]) drawn += 1;
           let li, m = 0;                                                       // the level it is, and how far over to the next
           const e0 = late && late[i] ? d0 + (p.e0 - d0) * (1 + late[i]) : p.e0;  // where its first hand-over is done
           if (last === 0 || e < d0) li = 0;
@@ -293,9 +334,17 @@ export class InstanceSet {
           // Where the next level is this one in fewer pieces, this one is drawn alone, turning into it over
           // the whole stretch. Where it is another thing, both are drawn: this one holds for the first third
           // and then shrinks away, the next grows from nothing and is whole by two thirds.
-          if (m === 0) put(levels[li], i, 1, size);
-          else if (p.cross[li]) { put(levels[li], i, 1 - m, size); put(levels[li + 1], i, m, size); }
-          else put(levels[li], i, 0.65 * (1 - m), size);
+          let placed;
+          if (m === 0) placed = put(levels[li], i, 1, size, cell.clip);
+          else if (p.cross[li]) {
+            placed = put(levels[li], i, 1 - m, size, cell.clip);
+            placed = put(levels[li + 1], i, m, size, cell.clip) || placed;
+          } else placed = put(levels[li], i, 0.65 * (1 - m), size, cell.clip);
+          if (cell.clip && this.trunkDrawn) {
+            if (p === this.wood) this.trunkDrawn[i] = placed;
+            else if (placed && !this.trunkDrawn[i]) drawn++;
+          }
+          if (placed && p === parts[0]) drawn++;
         }
       }
     }
@@ -304,8 +353,8 @@ export class InstanceSet {
       const used = level.used;
       for (const mesh of level.meshes) { mesh.count = used; mesh.visible = used > 0; }
       if (!used) continue;
-      level.matrix.clearUpdateRanges(); level.matrix.addUpdateRange(0, used * 16); level.matrix.needsUpdate = true;
-      level.extra.clearUpdateRanges(); level.extra.addUpdateRange(0, used * 4); level.extra.needsUpdate = true;
+      upload(level.matrix, level.first, level.end);
+      upload(level.extra, level.firstFade, level.endFade);
     }
   }
 }

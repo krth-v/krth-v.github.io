@@ -7,16 +7,19 @@
 <title>Krutharth Vaddiyar — a quiet room with a window on the wild</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Patrick+Hand&family=Caveat:wght@500;600;700&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Patrick+Hand&family=Caveat:wght@500;600;700&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="css/style.css">
 <script type="importmap">
 {
   "imports": {
-    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    "three": "./js/vendor/three/three.module.min.js",
+    "three/addons/": "./js/vendor/three/addons/"
   }
 }
 </script>
+<link rel="modulepreload" href="js/vendor/three/three.module.min.js">
+<link rel="modulepreload" href="js/main.js">
+<link rel="modulepreload" href="js/outside.js">
 <style>
     /* the hidden attribute must win over the flex display of loader/fatal */
     [hidden] { display: none !important; }
@@ -29,7 +32,7 @@
   <canvas id="scene"></canvas>
 
 <!-- loading / error -->
-  <div id="loader">
+  <div id="loader" role="status">
     <div class="loader-inner">
       <div class="loader-glyph">❧</div>
       <div class="loader-text">warming the room…</div>
@@ -146,7 +149,7 @@
         </div>
       </div>
       <div class="panel-body pdf-body">
-        <iframe class="pdf-frame" src="vaddiyar_krutharth_resume.pdf#view=FitH" title="Résumé — Krutharth Vaddiyar"></iframe>
+        <iframe class="pdf-frame" loading="lazy" src="vaddiyar_krutharth_resume.pdf#view=FitH" title="Résumé — Krutharth Vaddiyar"></iframe>
       </div>
     </section>
 
@@ -187,85 +190,24 @@
     </section>
   </div>
 
-  <!-- Watchdog: catches the case where the ES module / three.js never loads
-       (e.g. CDN unreachable, import-map unsupported, offline). main.js sets
-       window.__sceneReady on success and shows its own #fatal on a WebGL/init
-       failure; if neither happens, we surface a module/network diagnosis. -->
+  <!-- A module fetch or import-map failure can happen before main.js runs. -->
   <script>
-    (function () {
-      function showFatal(title, msg, helpHTML, detail) {
-        var f = document.getElementById('fatal');
-        if (!f || !f.hidden) return;            // already shown by main.js
-        var L = document.getElementById('loader'); if (L) L.classList.add('hide');
-        document.getElementById('fatal-title').textContent = title;
-        document.getElementById('fatal-msg').textContent = msg;
-        document.getElementById('fatal-help').innerHTML = helpHTML || '';
-        if (detail) document.getElementById('fatal-detail').textContent = detail;
-        f.hidden = false;
-      }
-      var lastErr = '';
-      window.addEventListener('error', function (e) {
-        if (e && (e.filename || e.message)) lastErr = (e.message || '') + (e.filename ? ('  @ ' + e.filename) : '');
-      }, true);
-      window.addEventListener('unhandledrejection', function (e) {
-        lastErr = (e && e.reason && (e.reason.message || e.reason)) || lastErr;
-      });
-
-      // enhanced diagnostics to help when three.js / main.js never runs
-      async function runHtmlDiagnostics() {
-        const lines = [];
-        try { lines.push('navigator.onLine: ' + (navigator.onLine ? 'online' : 'offline')); } catch (e) { lines.push('navigator.onLine: error ' + e.message); }
-
-        const threeURL = 'https://unpkg.com/three@0.160.0/build/three.module.js';
-        // try a network HEAD/GET to the CDN
-        try {
-          const resp = await fetch(threeURL, { method: 'GET', cache: 'no-store' });
-          lines.push('fetch(' + threeURL + '): ' + resp.status + ' ' + resp.statusText + (resp.ok ? ' (ok)' : ''));
-        } catch (e) { lines.push('fetch(' + threeURL + '): ERROR ' + (e && e.message)); }
-
-        // try dynamic import of absolute URL
-        try {
-          const mod = await import(threeURL);
-          lines.push('dynamic import absolute URL: success (exports: ' + Object.keys(mod).slice(0,6).join(',') + (Object.keys(mod).length>6? ',...':'') + ')');
-        } catch (e) { lines.push('dynamic import absolute URL: ERROR ' + (e && e.message)); }
-
-        // try dynamic import of bare specifier to detect import map support
-        try {
-          const mod2 = await import('three');
-          lines.push("dynamic import('three'): success (resolved via import map or native resolution)");
-        } catch (e) { lines.push("dynamic import('three'): ERROR " + (e && e.message)); }
-
-        // check for import map presence in DOM
-        try {
-          const imaps = document.querySelectorAll('script[type="importmap"]');
-          lines.push('importmap scripts found: ' + imaps.length);
-        } catch (e) { lines.push('importmap check: error ' + e.message); }
-
-        // last captured error
-        if (lastErr) lines.push('last window error: ' + lastErr);
-        return lines.join('\n');
-      }
-
-      setTimeout(function () {
-        if (window.__sceneReady) return;        // booted fine
-        // run diagnostics and then show the existing fatal with appended diagnostics
-        runHtmlDiagnostics().then(function (diag) {
-          showFatal(
-            'Couldn’t load the page scripts',
-            'The 3D engine (three.js) didn’t load, so the scene never started.',
-            'Most likely one of:<br>' +
-            '• <b>No internet / CDN blocked</b> — three.js loads from unpkg.com. Check your connection or any firewall/ad-blocker.<br>' +
-            '• <b>Import maps unsupported</b> — update to a current Chrome, Firefox, Edge or Safari 16.4+.<br>' +
-            '• <b>Opened as a file://</b> — ES modules need a server. You’re on Live Server, so this is unlikely, but confirm the URL starts with http://localhost.',
-            (diag ? '\n\nDIAGNOSTICS:\n' + diag : '')
-          );
-        }).catch(function(e){
-          showFatal('Couldn’t load the page scripts', 'The 3D engine (three.js) didn’t load, so the scene never started.', '', '\n\nDIAGNOSTICS ERROR: ' + (e && e.message));
-        });
-      }, 12000);
-    })();
+    // Start resolving the forest's module graph while the room downloads.
+    // outside.js handles a failed import and keeps the separate trail link.
+    if (window.WebGL2RenderingContext && new URLSearchParams(location.search).get('join') !== '0') {
+      // Start the three large wildlife dependency trees in parallel.
+      // Module caching lets the scene reuse them when it reaches life/index.js.
+      Promise.all([
+        import('./js/forest/index.js'), import('./js/forest/life/plans.js'),
+        import('./js/forest/life/species/index.js'), import('./js/forest/life/families/index.js'),
+      ]).catch(() => {});
+    }
+    import('./js/main.js').catch(error => {
+      document.getElementById('loader').classList.add('hide');
+      document.getElementById('fatal-msg').textContent = 'Couldn’t load the room. Check your connection and reload the page.';
+      document.getElementById('fatal-detail').textContent = error.message;
+      document.getElementById('fatal').hidden = false;
+    });
   </script>
-
-  <script type="module" src="js/main.js"></script>
 </body>
 </html>

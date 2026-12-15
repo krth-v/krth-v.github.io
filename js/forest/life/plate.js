@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/three.module.min.js';
 import { curve } from './skin.js';
 import { Hide } from './parts/hide.js';
 import { footLayout, buildPaw } from './parts/paw.js';

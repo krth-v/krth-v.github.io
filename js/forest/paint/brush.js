@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/three.module.min.js';
 import { mulberry32 } from '../world/layout.js';
 
 // A painter that is a generator (`...Steps`) yields between its parts, so that the cabin's page can build the forest
@@ -147,20 +147,20 @@ export function* cutoutTextureSteps(canvas, { cutoff = 0.5, anisotropy = 2 } = {
     const level = makeCanvas(w, h), ctx = level.getContext('2d');
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(source, 0, 0, w, h);
-    const image = ctx.getImageData(0, 0, w, h);
+    const image = ctx.getImageData(0, 0, w, h), data = image.data;
     // An alpha histogram gives the same coverage as scanning the mip at each bisection.
     alphaCounts.fill(0);
-    for (let i = 3; i < image.data.length; i += 4) alphaCounts[image.data[i]]++;
+    for (let i = 3; i < data.length; i += 4) alphaCounts[data[i]]++;
     for (let i = 254; i >= 0; i--) alphaCounts[i] += alphaCounts[i + 1];
     let lo = 1, hi = 6;
     for (let k = 0; k < 10 && want > 0; k += 1) {
       const mid = (lo + hi) / 2;
       const n = alphaCounts[Math.ceil(cutoff * 255 / mid)] || 0;
-      if (n / (image.data.length / 4) < want) lo = mid; else hi = mid;
+      if (n / (data.length / 4) < want) lo = mid; else hi = mid;
     }
-    for (let i = 3; i < image.data.length; i += 4) image.data[i] = Math.min(255, image.data[i] * hi);
+    for (let i = 3; i < data.length; i += 4) data[i] = Math.min(255, data[i] * hi);
     ctx.putImageData(image, 0, 0);          // the next level is reduced from the boosted one
-    bleed(image.data);
+    bleed(data);
     mipmaps.push(image);
     source = level;
     if (w >= 128) yield `mip ${w}`;

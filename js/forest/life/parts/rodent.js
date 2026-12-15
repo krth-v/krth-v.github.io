@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../../vendor/three/three.module.min.js';
 
 // What the beast builder (life/beast.js) makes for a small mammal of the squirrel family when its sheet asks for it
 // (rodents, 2026-11-16): a bushy tail on a chain of six bones, a rodent's incisors and whiskers, a conifer's cone held

@@ -36,6 +36,24 @@
     </blockquote>
   </main>
   <script>
+    // Only warm the cabin when someone heads for the quote. No WebGL or
+    // scene construction on the home page, even if the link is never opened.
+    const cabin = document.querySelector('blockquote a');
+    let warmed = false;
+    function warmCabin() {
+      if (warmed || navigator.connection?.saveData) return;
+      warmed = true;
+      for (const href of [cabin.href, 'js/vendor/three/three.module.min.js', 'js/main.js']) {
+        const link = document.createElement('link');
+        link.rel = 'prefetch';
+        link.href = href;
+        document.head.append(link);
+      }
+    }
+    for (const event of ['pointerenter', 'focus', 'pointerdown']) {
+      cabin.addEventListener(event, warmCabin, { once: true });
+    }
+
     // Warm the font before the first hover.
     document.fonts.load('1em "Noto Sans Telugu"', 'క').catch(() => {});
 

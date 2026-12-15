@@ -21,9 +21,13 @@ const value = (x, y, seed) => {
   return (a * (1 - f(fx)) + b * f(fx)) * (1 - f(fy)) + (c * (1 - f(fx)) + d * f(fx)) * f(fy);
 };
 
-export function paintBat(sheet, built, look) {
-  const canvas = makeCanvas(W, H), ctx = canvas.getContext('2d'), C = sheet.fur, seed = sheet.seed, r = rng(seed);
-  const ragged = look.paint.ragged, image = ctx.createImageData(W, H), px = image.data;
+function bodyBounds(shape) {
+  const x0 = Math.min(...shape.trunk.map(t => t[0])) * 0.001, x1 = Math.max(...shape.trunk.map(t => t[0])) * 0.001;
+  return { x0, x1, neck: shape.neck[0] * 0.001 };
+}
+
+export function batColours(sheet) {
+  const C = sheet.fur, seed = sheet.seed, image = new ImageData(W, H), px = image.data;
   const box = (cell) => [cell[0], cell[1], cell[2], cell[3]];
   const fill = (cell, colourAt) => {
     const [x0, y0, x1, y1] = box(cell), w = x1 - x0, h = y1 - y0;
@@ -32,10 +36,9 @@ export function paintBat(sheet, built, look) {
       px[i] = R; px[i + 1] = G; px[i + 2] = B; px[i + 3] = 255;
     }
   };
-  const eye = built.eye, shape = sheet.shape;
-  const x0 = Math.min(...shape.trunk.map((t) => t[0])) * 0.001, x1 = Math.max(...shape.trunk.map((t) => t[0])) * 0.001;
+  const { x0, x1, neck } = bodyBounds(sheet.shape);
   // the face, from a quarter of the way from the neck to the nose, all of it by most of the way (the Yuma Myotis's 16.5 and 22.5 mm)
-  const neck = shape.neck[0] * 0.001, face0 = neck + (x1 - neck) * 0.25, face1 = neck + (x1 - neck) * 0.85;
+  const face0 = neck + (x1 - neck) * 0.25, face1 = neck + (x1 - neck) * 0.85;
   // ---- the fur: u round the body from the back (0) through the right side to the belly (0.5), v from the nose to the rump
   fill(CELLS.fur, (u, v, x, y) => {
     const c = Math.cos(u * Math.PI * 2), belly = smooth(-0.05, 0.75, -c);
@@ -59,6 +62,13 @@ export function paintBat(sheet, built, look) {
   fill(CELLS.foot, () => C.foot);
   fill(CELLS.earOut, (u, v) => (Math.abs(u - 0.5) > 0.44 || v < 0.05 ? C.ear.edge : mix(C.ear.outer, shift(C.ear.outer, 0, 0, 5), v)));
   fill(CELLS.earIn, (u, v) => (Math.abs(u - 0.5) > 0.44 || v < 0.05 ? C.ear.edge : mix(C.ear.inner, C.ear.outer, smooth(0.55, 1, v) * 0.5)));
+  return image;
+}
+
+export function paintBat(sheet, built, look, image = batColours(sheet)) {
+  const canvas = makeCanvas(W, H), ctx = canvas.getContext('2d'), C = sheet.fur, r = rng(sheet.seed);
+  const ragged = look.paint.ragged, eye = built.eye, shape = sheet.shape;
+  const { x0, x1, neck } = bodyBounds(shape);
   ctx.putImageData(image, 0, 0);
 
   // the eyes on the head: a black bead
@@ -71,13 +81,30 @@ export function paintBat(sheet, built, look) {
   }
   // fur, stroke by stroke, back along the body
   ctx.save(); ctx.beginPath(); ctx.rect(CELLS.fur[0], CELLS.fur[1], 512, 512); ctx.clip();
+  // Each hair takes its colour from the paint beneath it, including
+  // earlier hairs. Reuse the pixels until the next sample overlaps a
+  // stroke made since the read. The clip confines all marks to this cell.
+  const [left, top] = CELLS.fur, side = 512;
+  const dirty = new Uint8Array(side * side);
+  const width = 2.2, pad = Math.ceil(width * 0.5 * (1 + ragged)) + 1;
+  let coat;
   for (let i = 0; i < 5200; i += 1) {
-    const u = r(), v = r(), X = CELLS.fur[0] + u * 512, Y = CELLS.fur[1] + v * 512, len = 7 + r() * 7;
-    const p = ctx.getImageData(Math.floor(X), Math.floor(Y), 1, 1).data;
-    const R = p[0] / 255, G = p[1] / 255, Bc = p[2] / 255, mx = Math.max(R, G, Bc), mn = Math.min(R, G, Bc), l = (mx + mn) / 2, d = mx - mn;
+    const u = r(), v = r(), X = left + u * side, Y = top + v * side, len = 7 + r() * 7;
+    const x = Math.floor(X) - left, y = Math.floor(Y) - top, at = y * side + x;
+    // Preserve the first three readbacks. Browsers can switch rasterizers
+    // after repeated reads, changing the antialiasing of earlier strokes.
+    if (i < 3 || dirty[at]) {
+      coat = ctx.getImageData(left, top, side, side).data;
+      dirty.fill(0);
+    }
+    // The stroke runs straight down, with ragged edges and antialiasing.
+    const x0 = Math.max(0, x - pad), x1 = Math.min(side, x + pad + 1);
+    const y1 = Math.min(side, y + Math.ceil(len) + 2);
+    for (let j = Math.max(0, y - 1); j < y1; j++) dirty.fill(1, j * side + x0, j * side + x1);
+    const p = 4 * at;
+    const R = coat[p] / 255, G = coat[p + 1] / 255, Bc = coat[p + 2] / 255, mx = Math.max(R, G, Bc), mn = Math.min(R, G, Bc), l = (mx + mn) / 2, d = mx - mn;
     const hue = d < 1e-6 ? 0 : (mx === R ? ((G - Bc) / d + 6) % 6 : mx === G ? (Bc - R) / d + 2 : (R - G) / d + 4) * 60, sat = d < 1e-6 ? 0 : d / (1 - Math.abs(2 * l - 1)) * 100;
-    stroke(ctx, r, X, Y, X, Y + len, 2.2, shift([hue, sat, l * 100], (r() - 0.5) * 4, (r() - 0.5) * 8, (r() - 0.5) * 9 + 1), { ragged, taperIn: 0.1, taperOut: 0.7, alpha: 0.8 });
-    void Bc;
+    stroke(ctx, r, X, Y, X, Y + len, width, shift([hue, sat, l * 100], (r() - 0.5) * 4, (r() - 0.5) * 8, (r() - 0.5) * 9 + 1), { ragged, taperIn: 0.1, taperOut: 0.7, alpha: 0.8 });
   }
   ctx.restore();
 

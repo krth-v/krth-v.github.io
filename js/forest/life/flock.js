@@ -32,7 +32,7 @@ export function createFlock(kind, makeMaterial, most = 48, { bones = BONES, pupp
     geometry.instanceCount = 0;
     const mesh = new THREE.Mesh(geometry, material);
     mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; mesh.visible = false;
-    return { mesh, rows, count: 0 };
+    return { mesh, rows, count: 0, changed: false };
   });
   let used = 0, warned = false;
   return {
@@ -52,7 +52,12 @@ export function createFlock(kind, makeMaterial, most = 48, { bones = BONES, pupp
       puppet.skeleton.update();
       data.set(puppet.skeleton.boneMatrices, used * N * 16);
       const into = levels[level];
-      into.rows.array[into.count] = used;
+      // Bones move every frame. The row assigned to a visible animal
+      // usually stays the same, so the instance attribute can stay put.
+      if (into.rows.array[into.count] !== used) {
+        into.rows.array[into.count] = used;
+        into.changed = true;
+      }
       into.count += 1; used += 1;
       return true;
     },
@@ -61,7 +66,7 @@ export function createFlock(kind, makeMaterial, most = 48, { bones = BONES, pupp
       for (const level of levels) {
         level.mesh.geometry.instanceCount = level.count;
         level.mesh.visible = level.count > 0;
-        if (level.count) level.rows.needsUpdate = true;
+        if (level.changed) { level.rows.needsUpdate = true; level.changed = false; }
       }
     },
     dispose() { texture.dispose(); material.dispose(); puppet.skeleton.dispose(); for (const level of levels) level.mesh.geometry.dispose(); },

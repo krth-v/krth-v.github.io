@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { createTerrain, LEGACY } from './world/terrain.js';
-import { createOldTrail, createTrail } from './world/trail.js';
-import { buildLayoutSteps, RECORD, UNDER_KINDS } from './world/layout.js';
+import { LEGACY } from './world/terrain.js';
+import { layOutSteps, SCENES } from './world/site.js';
+import { RECORD, UNDER_KINDS } from './world/layout.js';
 import { InstanceSet, buildCasters, SOLID_LAYER } from './world/instancer.js';
 import { createLight } from './light/shared.js';
 import { createMaterials } from './light/materials.js';
@@ -41,7 +41,8 @@ import cathedral from './scenes/cathedral.js';
 import walk from './scenes/walk.js';
 import { buildStructures, cabinFloor } from './world/structures.js';
 import { buildLantern, LANTERN } from './world/lantern.js';
-import { growLife } from './life/index.js';
+import { growLife, populationFor } from './life/index.js';
+import { prepareForest } from './prepare.js';
 import { createSound } from './sound/index.js';
 import { createHud } from './hud.js';
 
@@ -52,7 +53,7 @@ import { createHud } from './hud.js';
 //   const forest = createForest({ renderer, look: 'gouache', overrides });
 //   forest.frame(t, dt, solarState(hour));
 
-export const SCENES = [cathedral, walk];
+export { SCENES };
 
 // How far each metre of the trail map reaches: the red channel is distance / 8 m. It covers the old
 // world's box (WORLD here), which holds the whole walk; beyond it a read takes the edge's value, which is
@@ -77,7 +78,17 @@ function createTrailMap(trail) {
 // all of them at once, as they always did; the cabin's page takes them a few milliseconds at a time, between the
 // room's frames (createForestSlowly). The steps change nothing of what is built or in what order.
 const drain = (steps) => { for (;;) { const { done, value } = steps.next(); if (done) return value; } };
-const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+// A normal-priority task lets incoming worker results and asset loads run
+// between batches. A chain of scheduler.yield() continuations can starve them.
+function yieldTask() {
+  if (globalThis.scheduler?.postTask) return scheduler.postTask(() => {});
+  // A posted message avoids the minimum delay on nested timers in WebKit.
+  return new Promise(resolve => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => { port1.close(); port2.close(); resolve(); };
+    port2.postMessage(null);
+  });
+}
 // Every texture a scene's materials read.
 function texturesOf(scene) {
   const textures = new Set();
@@ -131,16 +142,6 @@ function* stepsOf(label, made) {
 // The ground, the trail and where every plant stands. Nothing here touches the GPU:
 // the map view (forest.html?show=map) draws from it alone.
 export function layOut(options) { return drain(layOutSteps(options)); }
-function* layOutSteps({ seed = 1, density = 1 } = {}) {
-  const terrain = createTerrain(7);
-  yield 'terrain';
-  const oldTrail = createOldTrail(terrain.base);            // the loop of checkpoint 2, on the ground of checkpoint 2
-  const trail = createTrail(terrain, oldTrail);             // the walk
-  yield 'trail';
-  yield* terrain.grow();                                    // (the ground's own mesh, which knows the trail's cut)
-  const layout = yield* buildLayoutSteps({ trail, oldTrail, terrain, seed, density, scenes: SCENES });
-  return { terrain, trail, oldTrail, layout };
-}
 
 // The records of a kind that stand inside the old world's box: what the sun's shadow map is drawn from.
 function inOldWorld(records) {
@@ -192,20 +193,27 @@ export function valleyConifers(lists, land) {
 export function createForest(options) { return drain(growForest(options)); }
 // A few milliseconds of steps to each frame the page draws in between (`budget`), until it is built. `onStep(what,
 // ms)` is told of each step and how long it took.
-export async function createForestSlowly(options, { budget = 8, between = nextFrame, onStep = null } = {}) {
-  const steps = growForest(options);
-  for (;;) {
-    const until = performance.now() + budget;
+export async function createForestSlowly(options, { budget = 8, between = yieldTask, onStep = null } = {}) {
+  const visit = options.visit ?? 1 + Math.floor(Math.random() * 999999);
+  const population = populationFor(options.birds, visit === 'busy' ? 1 : visit, options.hour ?? 12, visit === 'busy');
+  const prepared = prepareForest(population, { seed: options.seed, density: forestSettings(options.overrides).density });
+  const steps = growForest({ ...options, visit, population, prepared });
+  try {
+    let until = performance.now() + budget;
     for (;;) {
       const t0 = performance.now(), { done, value } = steps.next();
       if (done) return value;
       if (onStep) onStep(value, performance.now() - t0);
-      if (performance.now() >= until) break;
+      if (performance.now() >= until) {
+        await between();
+        until = performance.now() + budget;
+      }
     }
-    await between();
+  } finally {
+    prepared.stop();
   }
 }
-function* growForest({ renderer, element = renderer.domElement, look: lookName, overrides = {}, seed = 1, hide = [], birds, visit, hour = 12, night = 'dark', lantern = true, sound: audible = true,
+function* growForest({ renderer, element = renderer.domElement, look: lookName, overrides = {}, seed = 1, hide = [], birds, visit, population, prepared, hour = 12, night = 'dark', lantern = true, sound: audible = true,
   guide = !(typeof window !== 'undefined' && window.__automated) }) {
   // (`guide`: the visitor's own things over the view, js/forest/hud.js, and the mouse turning the head once the view is
   // clicked, nav/trailController.js. A page a tool drives says it is one, `window.__automated`, and has neither: its
@@ -220,10 +228,15 @@ function* growForest({ renderer, element = renderer.domElement, look: lookName, 
   light.applyLook(look);
   light.setNight(night === 'dark');
 
-  const { terrain, trail, layout } = yield* layOutSteps({ seed, density: settings.density });
-
   // everything painted for this look, a sheet to a step (in the order they were always painted)
   const detail = settings.tier === 'high' ? 2 : 1;           // near boughs are seen from a metre away
+  // Send each finished atlas while the next one is being built. Otherwise
+  // hundreds of MB of canvases and mip chains coexist until warm().
+  const upload = prepared ? sheet => {
+    const textures = [sheet.texture, sheet.normal, sheet.aux].filter(t => t?.isTexture);
+    letPixelsGo(renderer, textures);
+    for (const texture of textures) renderer.initTexture(texture);
+  } : null;
   const sheets = {}, barks = {};
   for (const [name, paintIt] of [
     ['fir', () => paint.boughAtlasSteps('fir', look, detail)], ['hemlock', () => paint.boughAtlasSteps('hemlock', look, detail)], ['cedar', () => paint.cedarAtlasSteps(look, detail)],
@@ -231,10 +244,12 @@ function* growForest({ renderer, element = renderer.domElement, look: lookName, 
     ['maple', () => mapleAtlas(look, detail)], ['alder', () => alderAtlas(look)], ['apple', () => appleAtlas(look, detail)], ['spruce', () => spireAtlasSteps(look, SPIRES.spruce)], ['slope', () => spireAtlasSteps(look, SPIRES.slope)],
     ['shrub', () => shrubAtlas(look)], ['ladyfern', () => ladyFernAtlas(look, detail)], ['flower', () => flowerAtlas(look)]]) {
     sheets[name] = yield* stepsOf(`sheet: ${name}`, paintIt());
+    upload?.(sheets[name]);
   }
   for (const [name, paintIt] of [['fir', () => paint.barkTextures('fir', look)], ['hemlock', () => paint.barkTextures('hemlock', look)], ['cedar', () => paint.barkTextures('cedar', look)],
     ['alder', () => alderBark(look)], ['spruce', () => spruceBark(look)]]) {
     barks[name] = yield* stepsOf(`bark: ${name}`, paintIt());
+    upload?.(barks[name]);
   }
   const floor = paint.groundTexture(look), tread = paint.treadTexture(look), gravel = paint.gravelTexture(look), meadow = paint.meadowTexture(look);
   yield 'ground';
@@ -243,6 +258,8 @@ function* growForest({ renderer, element = renderer.domElement, look: lookName, 
   // (the canvases the far view was painted on, and read back from, are of no more use: 17 MB. show=textures paints its own)
   for (const canvas of [far.canvas, far.air, far.peak && far.peak.canvas]) if (canvas) { canvas.width = 0; canvas.height = 0; }
 
+  // The worker can place trees while the main thread paints their leaves.
+  const { terrain, trail, layout } = yield* layOutSteps({ seed, density: settings.density, prepared });
   const make = createMaterials(U, look, { msaa: settings.msaa, prepass: settings.prepass, mossMap: floor.texture, mirror: settings.mirror });
   const conifer = (spec, moss, tone) => {
     const built = buildConifer(spec, sheets);
@@ -567,7 +584,7 @@ function* growForest({ renderer, element = renderer.domElement, look: lookName, 
   const casterMaterial = new THREE.MeshBasicMaterial({ colorWrite: false });
 
   const trailMap = createTrailMap(trail);
-  const ground = new THREE.Mesh(terrain.geometry, make.ground(floor, tread, trailMap, gravel, meadow));
+  const ground = terrain.mesh(renderer, make.ground(floor, tread, trailMap, gravel, meadow));
   ground.renderOrder = 8;           // after the foliage: ferns and sorrel hide most of the floor, and a hidden pixel is then never shaded
   ground.matrixAutoUpdate = false;
   ground.layers.enable(SOLID_LAYER);
@@ -648,7 +665,7 @@ function* growForest({ renderer, element = renderer.domElement, look: lookName, 
   const nav = createTrailController({ trail, camera, element, lock: guide });
   const governor = createGovernor({ minScale: settings.minScale, onScale: (s) => post.setScale(s) });
   const life = yield* growLife({ scene, camera, nav, U, look, settings, terrain, trail, layout, plants, post, element, records: (name) => stands[name] || layout[name],
-    sceneRange: [cathedral.from, cathedral.to], count: birds, visit: visit === 'busy' ? 1 : visit ?? 1 + Math.floor(Math.random() * 999999), busy: visit === 'busy', hour, frameStats: () => stats() });
+    sceneRange: [cathedral.from, cathedral.to], count: birds, population, colours: prepared?.colours, upload, visit: visit === 'busy' ? 1 : visit ?? 1 + Math.floor(Math.random() * 999999), busy: visit === 'busy', hour, frameStats: () => stats() });
   // (the forest's sound begins at the visitor's first click or key: sound/index.js)
   const hud = createHud({ element, camera, nav, guide });
   const sound = audible ? createSound({ heard: hud.voice }) : null;
@@ -663,7 +680,7 @@ function* growForest({ renderer, element = renderer.domElement, look: lookName, 
   // The close-up check compares whole visible cells with per-plant culling at the same camera pose.
   let eachPlant = true;
   // Plant motion is in the shader. Only the view and detail-selection inputs affect these buffers.
-  const packedProjection = new THREE.Matrix4(), packedEye = new THREE.Vector3();
+  const crop = new THREE.Matrix4(), packedProjection = new THREE.Matrix4(), packedEye = new THREE.Vector3();
   let packedScale, packedZoom, packedEach, packedHide = '';
 
   // Call after renderer.setSize: the render targets take their size from the drawing buffer.
@@ -750,6 +767,19 @@ function* growForest({ renderer, element = renderer.domElement, look: lookName, 
       last.sunMapRedrawn = sunMap.update(renderer, scene);
 
       viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      // The preallocated view through the window is wider than the opening
+      // during the turn. Cull to the same padded box as the scissor, without
+      // changing the camera projection used to draw the scene.
+      if (view?.clip) {
+        const { x, y, z, w } = view.clip;
+        const width = z - x, height = w - y;
+        if (width > 0 && height > 0 && (width < 1 || height < 1)) {
+          crop.set(1 / width, 0, 0, (1 - x - z) / width,
+            0, 1 / height, 0, (1 - y - w) / height,
+            0, 0, 1, 0, 0, 0, 0, 1);
+          viewProjection.premultiply(crop);
+        }
+      }
       const zoom = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / REFERENCE;
       const t0 = performance.now();
       const eye = measuredFrom || camera.position, hidden = hide ? hide.join(',') : '';
@@ -768,7 +798,7 @@ function* growForest({ renderer, element = renderer.domElement, look: lookName, 
         packedScale = settings.lodScale; packedZoom = zoom; packedEach = eachPlant; packedHide = hidden;
       }
       const t1 = performance.now();
-      post.render(scene, camera, into);
+      post.render(scene, camera, into, view?.clip);
       last.packMs = t1 - t0;                 // choosing and packing instances (script only)
       last.drawMs = performance.now() - t1;  // issuing the draw calls (script, plus any wait on the GPU)
       last.calls = renderer.info.render.calls;
@@ -783,7 +813,7 @@ function* growForest({ renderer, element = renderer.domElement, look: lookName, 
 
   // What the walker's view is drawing right now, split the way the budget is.
   function stats() {
-    let solid = ground.geometry.drawRange.count / 3 + life.triangles(), foliage = 0, instances = 0;
+    let solid = terrain.visibleIndices / 3 + life.triangles(), foliage = 0, instances = 0;
     for (const water of waters) solid += water.geometry.index.count / 3;
     solid += structures.geometry.getAttribute('position').count / 3 + (lamp.visible ? lamp.geometry.getAttribute('position').count / 3 : 0);
     for (const set of sets) {
@@ -805,15 +835,19 @@ function* growForest({ renderer, element = renderer.domElement, look: lookName, 
   // (post.js `compile`). On the forest's own page nothing was warmed until 2026-11-19: on a first run round the walk 21
   // frames took 6 to 50 ms of script where the median took 1.9, each one a program or a sheet first used. The cabin's
   // page has always done this (js/outside.js), and now does it through here.
-  async function warm({ budget = 6, between = nextFrame } = {}) {
+  async function warm({ budget = 6, between = yieldTask } = {}) {
     const textures = texturesOf(scene);
+    const programs = post.compile(scene, camera);
     let until = performance.now() + budget;
     for (const texture of textures) {
       if (texture.isRenderTargetTexture || texture.isDepthTexture) continue;
       renderer.initTexture(texture);
       if (performance.now() > until) { await between(); until = performance.now() + budget; }
     }
-    await post.compile(scene, camera);
+    await programs;
+    // r160 defers uniform and attribute discovery until first use, even
+    // after compileAsync. Do this once while loading, away from a camera turn.
+    for (const program of renderer.info.programs) program.getUniforms();
     return textures.size;
   }
   letPixelsGo(renderer, texturesOf(scene));
@@ -821,9 +855,9 @@ function* growForest({ renderer, element = renderer.domElement, look: lookName, 
   function dispose() {
     life.dispose(); nav.dispose(); post.dispose(); sunMap.dispose(); if (sound) sound.dispose(); hud.dispose();
     scene.traverse((o) => {
-      if (o.geometry) o.geometry.dispose();
+      if (o.geometry && !o.isBatchedMesh) o.geometry.dispose();
       if (o.material) o.material.dispose();
-      if (o.isInstancedMesh) o.dispose();            // frees the instance matrices, which no geometry owns
+      if (o.isInstancedMesh || o.isBatchedMesh) o.dispose();            // batch geometry and per-mesh instance data
     });
     casterMaterial.dispose();
     trailMap.texture.dispose();

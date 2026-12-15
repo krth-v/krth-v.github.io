@@ -37,11 +37,12 @@ function rgb([h, s, l]) {
   return [f(0) * 255, f(8) * 255, f(4) * 255];
 }
 
-export function paintFrog(sheet, built, look) {
-  const canvas = makeCanvas(W, H), ctx = canvas.getContext('2d'), C = sheet.skin, r = rng(sheet.seed);
+const box = (cell) => [Math.floor(cell[0] * W), Math.floor(cell[1] * H), Math.ceil(cell[2] * W), Math.ceil(cell[3] * H)];
+
+export function frogColours(sheet, built) {
+  const C = sheet.skin;
   const n1 = noise3(sheet.seed), n2 = noise3(sheet.seed + 17);
-  const box = (cell) => [Math.floor(cell[0] * W), Math.floor(cell[1] * H), Math.ceil(cell[2] * W), Math.ceil(cell[3] * H)];
-  const image = ctx.createImageData(W, H), px = image.data;
+  const image = new ImageData(W, H), px = image.data;
   // (the rules gone through by index, the colour mixed into one array: this runs once a pixel of the body's cell)
   const _c = [0, 0, 0];
   const ruled = (rules, p) => {
@@ -105,6 +106,11 @@ export function paintFrog(sheet, built, look) {
     return C.eye.lid;
   });
   fill(FCELLS.sac, (u, v) => mix(C.sac.colour, C.sac.fold, 0.5 + 0.5 * Math.sin(v * 70 + n1(u * 6, v * 3, 1) * 5) > 0.82 ? 0.7 : 0));
+  return image;
+}
+
+export function paintFrog(sheet, built, look, image = frogColours(sheet, built)) {
+  const canvas = makeCanvas(W, H), ctx = canvas.getContext('2d'), C = sheet.skin, r = rng(sheet.seed);
   ctx.putImageData(image, 0, 0);
 
   // ---- spots laid over the body, in the cell's own pixels (squashed to be round on the body)

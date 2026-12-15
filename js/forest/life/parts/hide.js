@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../../vendor/three/three.module.min.js';
 import { Skin } from '../skin.js';
 
 // A beast's skin (life/beast.js, life/plate.js): the bird's (life/skin.js), with vertices that up to four bones may

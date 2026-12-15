@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/three.module.min.js';
 
 // Accumulates one animal's triangles, each vertex tied to one or two bones.
 // Every part of an animal is built in its bind pose, in which every bone is

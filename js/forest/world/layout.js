@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/three.module.min.js';
 import { WORLD, LEGACY, makeNoise } from './terrain.js';
 import { CABIN, GLADE, VIEW, sightline, terrace, river, inMeadow } from './land.js';
 
@@ -542,27 +542,7 @@ export function* buildLayoutSteps({ trail, oldTrail, terrain, seed = 1, density 
   const walk = scenes.filter((s) => s.walk);
   const ALL = [...KINDS.slice(0, 2), ...VALLEY_KINDS, ...KINDS.slice(2)];          // the big trees first: what is smaller grows round them
   const rules = createRules(trail), kindOf = Object.fromEntries([...ALL, ...HAND_KINDS, ...RIVER_KINDS].map((k) => [k.name, k]));
-  // Where a thing drawn out to `far` metres could show in a frame approved at checkpoint 1 (the old terrace's
-  // scenes list their views): on the stretch of the walk such a scene is composed along, or in front of one of
-  // its viewpoints and near enough to be drawn. (A view is 80 degrees wide at the size the frames are compared
-  // at: anything within 68 degrees of the way it looks counts as in front.) Nothing added since the approval may
-  // stand there: tools/forest_same.mjs compares those frames pixel for pixel.
-  const sacred = scenes.filter((s) => !s.walk).map((s) => ({ from: s.from, to: s.to, views: (s.views || []).map(([at, yaw]) => {
-    trail.sample(at, _p, _t);
-    const heading = Math.atan2(-_t.z, _t.x) + (yaw * Math.PI) / 180;
-    return [_p.x, _p.z, Math.cos(heading), -Math.sin(heading)];
-  }) }));
-  const approved = (x, z, far) => {
-    const [d, s] = trail.locate(x, z);
-    for (const scene of sacred) {
-      if (d < 22 && s > scene.from - 6 && s < scene.to + 6) return true;
-      for (const [vx, vz, lx, lz] of scene.views) {
-        const dx = x - vx, dz = z - vz, away = Math.hypot(dx, dz);
-        if (away < far + 8 && (away < 3 || (dx * lx + dz * lz) / away > 0.375)) return true;
-      }
-    }
-    return false;
-  };
+  const approved = approvedViews(trail, scenes);
   const rng = mulberry32(seed + 7919), drift = makeNoise(seed + 77);
   const position = new THREE.Vector3(), tangent = new THREE.Vector3();
   // 'cedar+6': six metres on from the place called cedar (trail.at). A name the trail does not know is a mistake.
@@ -1043,4 +1023,29 @@ export function* buildLayoutSteps({ trail, oldTrail, terrain, seed = 1, density 
   for (const { name } of RIVER_KINDS) { const hand = placed[name] || []; out[name] = pack([...hand, ...riverside[name]]); out.composed[name] = hand.length; }
   for (const kind of UNDER_KINDS) if (!kind.more) out[kind.name] = pack(under[kind.name]);
   return out;
+}
+
+export function approvedViews(trail, scenes) {
+  const _p = new THREE.Vector3(), _t = new THREE.Vector3();
+  // Where a thing drawn out to `far` metres could show in a frame approved at checkpoint 1 (the old terrace's
+  // scenes list their views): on the stretch of the walk such a scene is composed along, or in front of one of
+  // its viewpoints and near enough to be drawn. (A view is 80 degrees wide at the size the frames are compared
+  // at: anything within 68 degrees of the way it looks counts as in front.) Nothing added since the approval may
+  // stand there: tools/forest_same.mjs compares those frames pixel for pixel.
+  const sacred = scenes.filter((s) => !s.walk).map((s) => ({ from: s.from, to: s.to, views: (s.views || []).map(([at, yaw]) => {
+    trail.sample(at, _p, _t);
+    const heading = Math.atan2(-_t.z, _t.x) + (yaw * Math.PI) / 180;
+    return [_p.x, _p.z, Math.cos(heading), -Math.sin(heading)];
+  }) }));
+  return (x, z, far) => {
+    const [d, s] = trail.locate(x, z);
+    for (const scene of sacred) {
+      if (d < 22 && s > scene.from - 6 && s < scene.to + 6) return true;
+      for (const [vx, vz, lx, lz] of scene.views) {
+        const dx = x - vx, dz = z - vz, away = Math.hypot(dx, dz);
+        if (away < far + 8 && (away < 3 || (dx * lx + dz * lz) / away > 0.375)) return true;
+      }
+    }
+    return false;
+  };
 }

@@ -128,7 +128,7 @@ function makeLampCookieTexture() {
   return _lampCookie;
 }
 
-function buildLamp() {
+function buildLamp(manager) {
   const g = new THREE.Group();
   g.scale.setScalar(LAMP_SCALE);
   g.rotation.y = LAMP_YAW;
@@ -218,7 +218,7 @@ function buildLamp() {
   const LIGHT_EXIT = 0.09;
 
   // async load — the lamp pops in a frame or two after the rest of the desk.
-  const loader = new GLTFLoader();
+  const loader = new GLTFLoader(manager);
   loader.load('assets/lamp.glb', (gltf) => {
     const model = gltf.scene;
     let shadeNode = null, shadeShellNode = null, capNode = null;
@@ -449,7 +449,7 @@ function buildLamp() {
 const PAPER_W = 0.66;                 // sheet width (across the desk)
 const PAPER_L = PAPER_W * 1.294;      // sheet length toward the wall (US-letter 8.5:11)
 
-function buildPaper() {
+function buildPaper(manager) {
   const group = new THREE.Group();
 
   // warm-white stock with a hair of thickness so the sheet reads as paper, not
@@ -483,7 +483,7 @@ function buildPaper() {
   group.add(print);
 
   // async-load the résumé page texture; until it lands the sheet is blank stock.
-  new THREE.TextureLoader().load('assets/resume_page.png', (tex) => {
+  new THREE.TextureLoader(manager).load('assets/resume_page.png', (tex) => {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
     printMat.map = tex;
@@ -627,7 +627,7 @@ function makeScreenSmudgeTexture() {
   return _smudgeTex;
 }
 
-function buildMacbook(projects) {
+function buildMacbook(projects, manager) {
   const g = new THREE.Group();
   g.scale.setScalar(MB_SCALE);
   let screenMesh = null;
@@ -654,7 +654,7 @@ function buildMacbook(projects) {
   }
 
   // async load — pops in a frame or two after the rest of the desk.
-  const loader = new GLTFLoader();
+  const loader = new GLTFLoader(manager);
   loader.load('assets/macbook.glb', (gltf) => {
     const model = gltf.scene;
     model.traverse((o) => {
@@ -778,7 +778,7 @@ export function buildDeskObjects(desk, opts = {}) {
   const LAYOUT_Z0 = 1.7;          // original desk-centre z the layout was authored at
   const SURF = 0;                 // objects sit on the frame plane (frame is lifted to surfaceY)
 
-  const lamp = buildLamp();
+  const lamp = buildLamp(opts.manager);
 
   // place(node, x, z, rotY): drops an object onto the desk surface, relative to
   // the original authored desk centre (x 0, z LAYOUT_Z0).
@@ -815,7 +815,7 @@ export function buildDeskObjects(desk, opts = {}) {
   // Iter 20: x 0.95 → 0.70 — the sheet slides toward the desk's centre (user
   // feedback), which also seats it in the middle of the lamp pool.
   const PAPER = { x: 0.70, z: 1.80, rotY: -0.16 };
-  const paper = buildPaper();
+  const paper = buildPaper(opts.manager);
   place(paper.group, PAPER.x, PAPER.z, PAPER.rotY);
   paper.group.position.y = SURF + 0.001;   // rest on the desk top, just clear of z-fighting
 
@@ -831,7 +831,7 @@ export function buildDeskObjects(desk, opts = {}) {
   // lamp (front-left) and résumé (mid-left). rotY includes the frame's own -90°
   // yaw so the open screen ends up facing the viewer (final world yaw ≈ +74°).
   const MB = { x: -0.92, z: 1.92, rotY: 2.874 };
-  const macbook = buildMacbook(opts.projects || []);
+  const macbook = buildMacbook(opts.projects || [], opts.manager);
   place(macbook.group, MB.x, MB.z, MB.rotY);   // place() rests it on the desk top (y = SURF)
 
   // clickable laptop — a box over the whole MacBook so a click anywhere on it

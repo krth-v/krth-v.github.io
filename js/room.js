@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loadRoomTexture } from './utils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createBookSystem, coverAtlasBounds } from './books.js';
 import { buildHearthFire } from './hearth.js';
@@ -45,8 +46,8 @@ const BOOK_ATLAS_ROWS = 4;
 // is still needed so distant mip levels never borrow a neighbour's cloth.
 const BOOK_ATLAS_INSET = 0.0025;
 
-function colorTexture(url, onReady, repeat = true) {
-  const texture = new THREE.TextureLoader().load(url, onReady, undefined, (err) => {
+function colorTexture(manager, url, onReady, repeat = true) {
+  const texture = loadRoomTexture(manager, url, onReady, (err) => {
     console.error(`Failed to load room texture: ${url}`, err);
     window.__woodTextureError = err;
   });
@@ -373,7 +374,7 @@ const DESK = {
   rotY: -Math.PI / 2,      // face the bookshelf (-x); +90°Z in Blender = -90°Y here
 };
 
-export function buildRoom(cfg = {}) {
+export function buildRoom(cfg = {}, manager) {
   const group = new THREE.Group();
   const interactives = [];
   let wallMaterial = null;
@@ -384,14 +385,14 @@ export function buildRoom(cfg = {}) {
     if (woodLoaded === Object.keys(WOOD).length) window.__woodTexturesReady = true;
   };
   const textures = {
-    wall: colorTexture(WOOD.wall, markWoodReady),
-    wallBounce: colorTexture(WOOD.wallBounce, markWoodReady),
-    trim: colorTexture(WOOD.trim, markWoodReady),
-    walnut: colorTexture(WOOD.walnut, markWoodReady),
-    rug: colorTexture(WOOD.rug, markWoodReady, false),
-    bookSpine: colorTexture(WOOD.bookSpine, markWoodReady, false),
-    bookCover: colorTexture(WOOD.bookCover, markWoodReady, false),
-    giltLeaf: colorTexture(WOOD.giltLeaf, markWoodReady),
+    wall: colorTexture(manager, WOOD.wall, markWoodReady),
+    wallBounce: colorTexture(manager, WOOD.wallBounce, markWoodReady),
+    trim: colorTexture(manager, WOOD.trim, markWoodReady),
+    walnut: colorTexture(manager, WOOD.walnut, markWoodReady),
+    rug: colorTexture(manager, WOOD.rug, markWoodReady, false),
+    bookSpine: colorTexture(manager, WOOD.bookSpine, markWoodReady, false),
+    bookCover: colorTexture(manager, WOOD.bookCover, markWoodReady, false),
+    giltLeaf: colorTexture(manager, WOOD.giltLeaf, markWoodReady),
   };
 
   // anchors + metrics (synchronous — just numbers, used immediately by main.js)
@@ -412,6 +413,7 @@ export function buildRoom(cfg = {}) {
   coverMaterial.userData.__woodConfigured = true;
   const books = createBookSystem({
     root: group,
+    manager,
     interactives,
     desk: deskInfo,
     coverMaterial,
@@ -422,7 +424,7 @@ export function buildRoom(cfg = {}) {
   try { window.__hearthFire = hearthFire; } catch (_) {}
 
   // ---- load the Blender model ----
-  const loader = new GLTFLoader();
+  const loader = new GLTFLoader(manager);
   loader.load(
     'assets/cabin.glb',
     (gltf) => {
@@ -435,8 +437,8 @@ export function buildRoom(cfg = {}) {
       window.__cabinModel = model;   // capture/debug handle (clay form validation)
       model.traverse((o) => {
         if (!o.isMesh) return;
-        // Shelf books cast like every other prop: the maps refresh on the tier
-        // cadence (caps.shadowUpdateEvery), which tracks the slow hover tip.
+        // Shelf books cast like every other prop: the maps refresh as the
+        // books tip on hover and when they reach their resting pose.
         // Only a book IN FLIGHT is excluded (books.js prepareFlight), because a
         // volume crossing the sun beam mid-room throws a wall-sized shadow.
         // The rug needs depth/GTAO and received firelight but should not add a

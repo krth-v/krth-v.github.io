@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/three.module.min.js';
 import { Skin, curve } from './skin.js';
 
 // A salamander or a newt, built from its species sheet (life/species): the body plan 'salamander'. The rough-skinned

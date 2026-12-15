@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { detectCaps } from '../caps.js';
 import { solarState, currentHour, currentSolarState } from '../solar.js';
-import { createForest, layOut, SCENES } from './index.js';
+import { createForestSlowly, layOut, SCENES } from './index.js';
 import { createGpuTimer, forestSettings, CEILINGS } from './budget.js';
 
 // Development page for the forest on its own (forest.html). The cabin never
@@ -32,7 +32,7 @@ const params = new URLSearchParams(location.search);
 const num = (key) => (params.has(key) ? Number(params.get(key)) : undefined);
 const flag = (key) => (params.has(key) ? params.get(key) !== '0' : undefined);
 
-function start() {
+async function start() {
   if (params.has('time')) {
     // The site's clock ignores a name it does not know and shows the hour it really is. Asked for by name
     // on this page, that is a mistake: a frame captured as "noon" was a frame of whatever the time was.
@@ -49,23 +49,24 @@ function start() {
   if (params.has('birds') && !(params.get('birds') !== '' && Number.isInteger(num('birds')) && num('birds') >= 0)) throw new Error(`birds= wants a whole number, 0 or more, not "${params.get('birds')}"`);
   if (params.has('visit') && params.get('visit') !== 'busy' && !(Number.isInteger(num('visit')) && num('visit') >= 1)) throw new Error(`visit= wants a whole number, 1 or more, or "busy", not "${params.get('visit')}"`);
   if (params.has('visit') && params.has('birds')) throw new Error('visit= and birds= were both given: the animals are a visit\'s or the cast, not both');
-  const caps = detectCaps();
   const canvas = document.getElementById('forest');
   // (the canvas itself is only ever drawn to by the final pass, one triangle with no depth test: it has no depth or
   // stencil buffer of its own to keep and clear. The scene's depth is its render target's: post.js)
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+  const caps = detectCaps(renderer.getContext());
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, caps.pixelRatioCap));
-  renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.AgXToneMapping;
 
-  const forest = createForest({
+  const forest = await createForestSlowly({
     renderer, look: params.get('look') || undefined, hide: (params.get('hide') || '').split(',').filter(Boolean), birds: num('birds'),
     visit: params.get('visit') === 'busy' ? 'busy' : num('visit'), hour: currentHour(),
     night: params.get('night') || undefined, lantern: flag('lantern'), sound: flag('sound'),
     overrides: { msaa: num('msaa'), prepass: flag('prepass'), shaftSteps: num('shafts'), bloom: flag('bloom'),
       density: num('density'), lodScale: num('lod'), hand: num('hand'), tail: num('tail'), governor: flag('governor') },
   });
+  // Building is asynchronous. The viewport may have changed in the meantime.
+  renderer.setSize(window.innerWidth, window.innerHeight);
   forest.setSize(window.innerWidth, window.innerHeight);
   if (params.has('scale')) forest.setScale(num('scale'));
   if (params.has('calls')) {
@@ -512,7 +513,7 @@ try {
   if (params.get('show') === 'textures') showTextures().catch(failed);
   else if (params.get('show') === 'map') showMap().catch(failed);
   else if (params.get('show') === 'bird') import('./life/studio.js').then((studio) => studio.showBird(params)).catch(failed);
-  else start();
+  else start().catch(failed);
 } catch (error) {
   failed(error);
 }

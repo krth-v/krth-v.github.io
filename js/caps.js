@@ -2,8 +2,7 @@
 //
 // detectCaps() classifies the device into a `high | mid | low` tier and returns a
 // frozen settings object, also parked on `window.__caps`. Every downstream module
-// (lighting shadow sizes, PMREM cadence, post-pass sample counts, DPR cap, shadow
-// refresh cadence) reads `window.__caps` rather than sniffing the device itself, so
+// (lighting shadow sizes, PMREM cadence, post-pass sample counts, DPR cap) reads `window.__caps` rather than sniffing the device itself, so
 // the whole pipeline scales from one decision.
 //
 // Force a tier for testing with `window.__FORCE_TIER` or, to survive a reload,
@@ -11,9 +10,9 @@
 
 // The tier table (exact values are the contract; see LIGHTING_REVAMP_PLAN.md 0a).
 const TIERS = {
-  high: { tier: 'high', sunShadowSize: 4096, windowShadowSize: 2048, lampShadowSize: 1024, screenShadowSize: 2048, pmremEverySec: 8,        godrays: true,  godraySamples: 32, gtaoSamples: 16, bloom: true, smaa: true, pixelRatioCap: 1.5,  shadowUpdateEvery: 8, textureAnisotropy: 8, hearthTongues: 12, hearthRows: 8, hearthEmbers: 24, hearthPigmentSamples: 2 },
-  mid:  { tier: 'mid',  sunShadowSize: 2048, windowShadowSize: 1024, lampShadowSize: 512,  screenShadowSize: 1024, pmremEverySec: 20,       godrays: true,  godraySamples: 16, gtaoSamples: 12, bloom: true, smaa: true, pixelRatioCap: 1.25, shadowUpdateEvery: 12, textureAnisotropy: 4, hearthTongues: 9,  hearthRows: 7, hearthEmbers: 16, hearthPigmentSamples: 1 },
-  low:  { tier: 'low',  sunShadowSize: 1024, windowShadowSize: 512,  lampShadowSize: 512,  screenShadowSize: 1024, pmremEverySec: Infinity, godrays: false, godraySamples: 0,  gtaoSamples: 8,  bloom: true, smaa: true, pixelRatioCap: 1.0,  shadowUpdateEvery: 16, textureAnisotropy: 2, hearthTongues: 6,  hearthRows: 6, hearthEmbers: 10, hearthPigmentSamples: 1 },
+  high: { tier: 'high', sunShadowSize: 4096, windowShadowSize: 2048, lampShadowSize: 1024, screenShadowSize: 2048, pmremEverySec: 8,        godrays: true,  godraySamples: 32, gtaoSamples: 16, bloom: true, smaa: true, pixelRatioCap: 1.5,  textureAnisotropy: 8, hearthTongues: 12, hearthRows: 8, hearthEmbers: 24, hearthPigmentSamples: 2 },
+  mid:  { tier: 'mid',  sunShadowSize: 2048, windowShadowSize: 1024, lampShadowSize: 512,  screenShadowSize: 1024, pmremEverySec: 20,       godrays: true,  godraySamples: 16, gtaoSamples: 12, bloom: true, smaa: true, pixelRatioCap: 1.25, textureAnisotropy: 4, hearthTongues: 9,  hearthRows: 7, hearthEmbers: 16, hearthPigmentSamples: 1 },
+  low:  { tier: 'low',  sunShadowSize: 1024, windowShadowSize: 512,  lampShadowSize: 512,  screenShadowSize: 1024, pmremEverySec: Infinity, godrays: false, godraySamples: 0,  gtaoSamples: 8,  bloom: true, smaa: true, pixelRatioCap: 1.0,  textureAnisotropy: 2, hearthTongues: 6,  hearthRows: 6, hearthEmbers: 10, hearthPigmentSamples: 1 },
 };
 
 function readForcedTier() {
@@ -26,10 +25,9 @@ function readForcedTier() {
 }
 
 // UNMASKED_RENDERER string, or null when unavailable (privacy mode / no extension).
-function unmaskedRenderer() {
+function unmaskedRenderer(gl) {
   try {
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+    if (!gl) gl = document.createElement('canvas').getContext('webgl');
     if (!gl) return null;
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     if (!dbg) return null;
@@ -58,14 +56,14 @@ function classify(rendererStr, sig) {
   return 'mid';
 }
 
-export function detectCaps() {
+export function detectCaps(gl) {
   const forced = readForcedTier();
   const coarse = (() => { try { return !!(window.matchMedia && window.matchMedia('(pointer:coarse)').matches); } catch (e) { return false; } })();
   const touch  = (() => { try { return (navigator.maxTouchPoints || 0) > 0; } catch (e) { return false; } })();
   const dpr    = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
   const cores  = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 0;
   const memory = (typeof navigator !== 'undefined' && navigator.deviceMemory) || 0;
-  const rendererStr = unmaskedRenderer();
+  const rendererStr = unmaskedRenderer(gl);
 
   const tierName = forced || classify(rendererStr, { coarse: coarse || touch, cores, memory });
   const base = TIERS[tierName] || TIERS.mid;

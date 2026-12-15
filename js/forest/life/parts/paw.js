@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../../vendor/three/three.module.min.js';
 
 // A mammal's paw, for the beast builder (life/beast.js): plantigrade (a bear, a skunk, a fisher, a squirrel's hind
 // foot: the whole sole on the ground, the leg's last joint low over its back third) or digitigrade (the toes and

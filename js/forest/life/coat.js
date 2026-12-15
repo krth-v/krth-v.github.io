@@ -44,8 +44,8 @@ function rgb([h, s, l]) {
   return [f(0) * 255, f(8) * 255, f(4) * 255];
 }
 
-export function paintCoat(sheet, built, look) {
-  if (sheet.shape.plate) return paintPlate(sheet, built, look);          // (a beast drawn as a plate has its own paint: life/plateCoat.js)
+export function paintCoat(sheet, built, look, colours) {
+  if (sheet.shape.plate) return paintPlate(sheet, built, look, colours);          // (a beast drawn as a plate has its own paint: life/plateCoat.js)
   const canvas = makeCanvas(W, H), ctx = canvas.getContext('2d'), C = sheet.coat, r = rng(sheet.seed ?? 211);
   const ragged = look.paint.ragged, n1 = noise3(sheet.seed ?? 211), n2 = noise3((sheet.seed ?? 211) + 17);
   const box = (cell) => [Math.floor(cell[0] * W), Math.floor(cell[1] * H), Math.ceil(cell[2] * W), Math.ceil(cell[3] * H)];

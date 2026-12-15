@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loadRoomTexture } from './utils.js';
 import { BOOK_CLOTH } from './bookCloth.js';
 
 const MANUSCRIPT_BASE_URL = new URL('../content/books/', import.meta.url);
@@ -365,7 +366,7 @@ function buildOpenRig(root, coverMaterial, pageMaterial, pageBlockMaterial, desk
  * Shelf books remain the actual raycast targets (layer 0); no invisible proxy is
  * introduced, so the PROXY_LAYER post-processing contract stays untouched.
  */
-export function createBookSystem({ root, interactives, desk, coverMaterial }) {
+export function createBookSystem({ root, interactives, desk, coverMaterial, manager }) {
   const entries = [];
   const byMesh = new WeakMap();
   let active = null;
@@ -409,14 +410,13 @@ export function createBookSystem({ root, interactives, desk, coverMaterial }) {
 
   window.__booksReady = false;
   window.__bookPagesReady = false;
-  const pageTexture = new THREE.TextureLoader().load(
+  const pageTexture = loadRoomTexture(manager,
     'assets/textures/ghibli_book_pages.png',
     () => {
       pageReady = true;
       window.__bookPagesReady = true;
       if (modelReady) window.__booksReady = true;
     },
-    undefined,
     (error) => {
       console.error('Failed to load the aged book-page texture', error);
       window.__bookTextureError = error;
@@ -676,7 +676,7 @@ export function createBookSystem({ root, interactives, desk, coverMaterial }) {
       // and for as long nothing drawn from the room's shape could be kept. Within a hundred-thousandth it is there.)
       if (Math.abs(entry.tipTarget - entry.tipAmount) < 1e-5) entry.tipAmount = entry.tipTarget;
       entry.tip.rotation.x = entry.tipAmount * TIP_ANGLE;
-      if (Math.abs(entry.tipTarget - entry.tipAmount) > 0.002) tipping = true;
+      if (entry.tipTarget !== entry.tipAmount) tipping = true;
     }
 
     if (!active || dt <= 0) return;

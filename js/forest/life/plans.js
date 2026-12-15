@@ -57,26 +57,26 @@ export const PLANS = {
   },
   beast: {
     ...BODIES.beast, bones: BEAST_BONES, build: buildBeastKind, puppet: createBeast,
-    paint: (sheet, look, kind) => paintCoat(sheet, kind.levels[0], look),
+    paint: (sheet, look, kind, colours) => paintCoat(sheet, kind.levels[0], look, colours),
     measure: (kind) => compareBeast(kind.sheet, kind.levels[0]),
     studio: (params, sheet) => import('./beastStudio.js').then((studio) => studio.showBeast(params, sheet)),
   },
   bat: {
     ...BODIES.bat, bones: BAT_BONES, build: buildBatKind, puppet: createBat,
-    paint: (sheet, look, kind) => paintBat(sheet, kind.levels[0], look),
+    paint: (sheet, look, kind, colours) => paintBat(sheet, kind.levels[0], look, colours),
     measure: (kind) => compareBat(kind.sheet, kind.levels[0]),
     studio: (params, sheet) => import('./batStudio.js').then((studio) => studio.showBat(params, sheet)),
   },
   frog: {
     ...BODIES.frog, bones: FROG_BONES, build: buildFrogKind, puppet: createFrog,
-    paint: (sheet, look, kind) => paintFrog(sheet, kind.levels[0], look),
+    paint: (sheet, look, kind, colours) => paintFrog(sheet, kind.levels[0], look, colours),
     measure: (kind) => compareFrog(kind.sheet, kind.levels[0]),
     studio: (params, sheet) => import('./frogStudio.js').then((studio) => studio.showFrog(params, sheet)),
   },
   // (a salamander's or a newt's: life/salamander.js, life/salamanderRig.js, life/salamanderSkin.js)
   salamander: {
     ...BODIES.salamander, bones: SAL_BONES, build: buildSalamanderKind, puppet: createSalamander,
-    paint: (sheet, look, kind) => paintSalamander(sheet, kind.levels[0], look),
+    paint: (sheet, look, kind, colours) => paintSalamander(sheet, kind.levels[0], look, colours),
     measure: (kind) => compareSalamander(kind.sheet, kind.levels[0]),
     studio: (params, sheet) => import('./salamanderStudio.js').then((studio) => studio.showSalamander(params, sheet)),
   },

@@ -23,6 +23,7 @@ body { font-family: 'Patrick Hand', cursive; color: var(--ink); -webkit-font-smo
   transition: opacity .6s ease;
 }
 #loader.hide { opacity: 0; pointer-events: none; }
+.loader-inner { text-align: center; }
 .loader-glyph { font-size: 46px; color: var(--accent); animation: bob 2s ease-in-out infinite; }
 .loader-text { margin-top: 10px; color: #6b6760; font-size: 18px; }
 @keyframes bob { 0%,100% { transform: translateY(0);} 50% { transform: translateY(-7px);} }

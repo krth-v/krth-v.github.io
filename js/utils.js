@@ -1,5 +1,22 @@
 import * as THREE from 'three';
 
+// Room textures ship as lossless WebP. The original PNGs also cover
+// older decoders and an unavailable WebP. Keep the texture object that
+// the material already holds, and count both requests on the room manager.
+export function loadRoomTexture(manager, png, onReady, onError) {
+  const loader = new THREE.ImageLoader(manager);
+  const texture = new THREE.Texture();
+  const loaded = image => {
+    texture.image = image;
+    texture.needsUpdate = true;
+    onReady(texture);
+  };
+  loader.load(png.replace(/\.png$/, '.webp'), loaded, undefined, () => {
+    loader.load(png, loaded, undefined, onError);
+  });
+  return texture;
+}
+
 // ============================================================================
 // MATERIALS — flat-shaded low-poly, matching the faceted flamingo reference.
 // No toon ramp, no inverted-hull outlines: just faceted Standard materials lit

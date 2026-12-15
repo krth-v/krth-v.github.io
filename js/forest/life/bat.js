@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/three.module.min.js';
 import { Skin, curve } from './skin.js';
 
 // A bat, built from its species sheet (life/species/yumaMyotis.js and the other bats). Metres, in the bind pose, which is

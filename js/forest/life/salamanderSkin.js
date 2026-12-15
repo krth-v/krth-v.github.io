@@ -1,5 +1,5 @@
 import { pressSpot } from './skinPaint.js';
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/three.module.min.js';
 import { makeCanvas, mix, rng } from '../paint/brush.js';
 import { SAL_SHEET, SCELLS, WRIST, TOES } from './salamander.js';
 
@@ -75,11 +75,12 @@ function granules(seed, size = 192, n = 16) {
   return { size, shade, tile: n };
 }
 
-export function paintSalamander(sheet, built, look) {
-  const canvas = makeCanvas(W, H), ctx = canvas.getContext('2d'), C = sheet.skin, r = rng(sheet.seed), svl = sheet.shape.svl;
+const box = (cell) => [Math.floor(cell[0] * W), Math.floor(cell[1] * H), Math.ceil(cell[2] * W), Math.ceil(cell[3] * H)];
+
+export function salamanderColours(sheet, built) {
+  const C = sheet.skin, svl = sheet.shape.svl;
   const n1 = noise3(sheet.seed), n2 = noise3(sheet.seed + 17);
-  const box = (cell) => [Math.floor(cell[0] * W), Math.floor(cell[1] * H), Math.ceil(cell[2] * W), Math.ceil(cell[3] * H)];
-  const image = ctx.createImageData(W, H), px = image.data;
+  const image = new ImageData(W, H), px = image.data;
   // (between the cells: the body's first colour, so that a smaller level read at a cell's edge reads paint)
   { const [R, G2, Bl] = rgb(C.body[0].colour); for (let i = 0; i < px.length; i += 4) { px[i] = R; px[i + 1] = G2; px[i + 2] = Bl; px[i + 3] = 255; } }
   // the last rule that holds paints a place, laid over the ones before it by its share, as paint is: in red, green
@@ -208,6 +209,11 @@ export function paintSalamander(sheet, built, look) {
   }, 1);
   // ---- the gills: the stalks, then the fringe
   if (C.gills) fill(SCELLS.gills, (u, v) => (u < 0.5 ? mix(C.gills.stalk, C.gills.fringe, v * 0.3) : mix(C.gills.fringe, C.gills.stalk, (n1(u * 40, v * 6, 2) - 0.5) * 0.6 + 0.2)), 2);
+  return image;
+}
+
+export function paintSalamander(sheet, built, look, image = salamanderColours(sheet, built)) {
+  const canvas = makeCanvas(W, H), ctx = canvas.getContext('2d'), C = sheet.skin, r = rng(sheet.seed);
   ctx.putImageData(image, 0, 0);
 
   // ---- spots and flecks over the body, in the cell's own pixels (squashed to be round on the body)

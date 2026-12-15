@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../../vendor/three/three.module.min.js';
 
 // The weasel family's parts of the beast builder (life/beast.js), mustelids 2026-11-16: the long tail that tapers.
 // (The long low body itself needs nothing new of the builder: its trunk is the sheet's rings, laid long and low, and

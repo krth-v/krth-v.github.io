@@ -59,6 +59,14 @@ const ASIDE = 0.2;                             // and holds the animal this shar
 const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _eye = new THREE.Vector3(), _w = new THREE.Vector3();
 const smooth = (t) => t * t * (3 - 2 * t);
 
+export function populationFor(count, seed, hour, busy) {
+  // Only the animals drawn by this visit can ever occupy a row of a species' bone texture.
+  return count != null
+    ? new Map(['varied-thrush', 'brown-creeper'].map(key => [key, Math.ceil(count / 2)]))
+    : new Map(census(seed, hour, { busy, roll: ROLL }).about.map(({ key, parties }) =>
+      [key, parties.reduce((sum, size) => sum + size, 0)]));
+}
+
 // Built in steps, as the rest of the forest is (js/forest/index.js): a species at a time, then the habitat, then
 // the visit. createLife is the whole of it at once.
 export function createLife(options) {
@@ -67,16 +75,12 @@ export function createLife(options) {
 }
 // `frameStats`: what the frame just drawn drew (js/forest/index.js `stats`: its `calls`, its `solid` triangles, and
 // whether the sun's map was redrawn in it), from which the animals' share of the next is worked out (`allot`).
-export function* growLife({ scene, camera, nav, U, look, settings, terrain, trail, layout, plants, element, post, records, sceneRange, count, visit: seed = 1, hour = 12, busy = false, frameStats = null }) {
+export function* growLife({ scene, camera, nav, U, look, settings, terrain, trail, layout, plants, element, post, records, sceneRange, count, visit: seed = 1, hour = 12, busy = false, frameStats = null,
+  population = populationFor(count, seed, hour, busy), colours = null, upload = null }) {
   // ---- the species that can be met here, each built and painted once through its body plan (life/plans.js): the
   // cast's two, or the kinds about on this visit (the census, drawn again, the same, by the visit itself). Built at
   // every load, fifty species would take seconds. A kind whose plan is not drawn yet is not built.
   const cast = count != null;
-  // Only the animals drawn by this visit can ever occupy a row of a species' bone texture.
-  const population = cast
-    ? new Map(['varied-thrush', 'brown-creeper'].map(key => [key, Math.ceil(count / 2)]))
-    : new Map(census(seed, hour, { busy, roll: ROLL }).about.map(({ key, parties }) =>
-      [key, parties.reduce((sum, size) => sum + size, 0)]));
   const kinds = {};
   // (the other of a pair, by its kind's key: a sheet is one plumage, and a sheet with a `mate` is two, life/bodies.js)
   const mates = {};
@@ -89,7 +93,8 @@ export function* growLife({ scene, camera, nav, U, look, settings, terrain, trai
     const kind = plan.build(sheet);
     yield `life: ${key} built`;
     // (painted now; its sheet's mip chain, which is most of the time a sheet takes, a level at a time below)
-    const { made: painted, steps: chain } = deferCutouts(() => plan.paint(sheet, look, kind));
+    const { made: painted, steps: chain } = deferCutouts(() => plan.paint(sheet, look, kind, colours?.get(key)));
+    colours?.delete(key);
     // every animal of a kind is drawn together, a draw call to each detail level in use (life/flock.js)
     const flock = createFlock(kind, (bones) => createAnimalMaterial(U, painted.texture, { msaa: settings.msaa, bones }), capacity, { bones: plan.bones, puppet: plan.puppet });
     scene.add(...flock.meshes);
@@ -99,6 +104,7 @@ export function* growLife({ scene, camera, nav, U, look, settings, terrain, trai
     share.levels[key] = kind.triangles;
     yield `life: ${key} painted`;
     for (const levels of chain) for (const level of levels) yield `life: ${key} ${level}`;
+    upload?.(painted);
     // The other of a pair (a harlequin's duck beside the drake): the same body in its own paint. So it has a flock of
     // its own, and wherever the kinds are counted it is one more (`allot`: a draw call of its own for each level it is
     // drawn at). Which animal it is its family says (`bird.mate`), and poses it at its own size. Drawn in the one
@@ -110,6 +116,7 @@ export function* growLife({ scene, camera, nav, U, look, settings, terrain, trai
       mates[key] = { ...kinds[key], key: `${key}, ${sheet.mate.shown}`, texture: other.texture, flock: pair, framed: [], mate: true };
       yield `life: ${key}, the ${sheet.mate.shown}, painted`;
       for (const levels of its) for (const level of levels) yield `life: ${key}, the ${sheet.mate.shown}, ${level}`;
+      upload?.(other);
     }
   }
   // (every flock there is, for whatever is done to each of them every frame; and which of them an animal is drawn in)
@@ -499,7 +506,11 @@ export function* growLife({ scene, camera, nav, U, look, settings, terrain, trai
     for (const entry of entries) entry.framed.length = 0;
     for (const { flock } of entries) if (flock) flock.end();
     shades.count = shaded;
-    shades.instanceMatrix.needsUpdate = true;
+    if (shaded) {
+      shades.instanceMatrix.clearUpdateRanges();
+      shades.instanceMatrix.addUpdateRange(0, shaded * 16);
+      shades.instanceMatrix.needsUpdate = true;
+    }
     shades.material.uniforms.uZoom.value = zoom;
     // (the draws the animals made, for the next frame's share: a call to each level of each kind drawn, and one for the patches)
     let own = shaded > 0 ? 1 : 0;

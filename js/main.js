@@ -53,8 +53,7 @@ let cfg;
 
 // Shadow refresh bookkeeping (Phase 2a): a frame counter for the tier-driven
 // cadence and a snapshot of which late GLBs have loaded (refresh once each pops in).
-let _shadowFrame = 0;
-const _shadowAssets = { cabin: false, lamp: false, macbook: false };
+let shadowTime = null, shadowFrame = 0, booksMoving = false, lampVisible = false;
 
 // Everything that is "the room". One group, so a future view from outside the
 // cabin can hide the whole interior with a single visibility toggle.
@@ -126,12 +125,7 @@ let bookReader = null, bookMode = false, bookShown = false, bookClosing = false;
 let bookSequence = 0;
 const _hoverWorld = new THREE.Vector3();
 
-function init() {
-  // Capability tier FIRST — every downstream module (renderer DPR, shadow sizes,
-  // PMREM cadence, post samples) reads window.__caps, so it must exist before any
-  // of them are configured. Force with __FORCE_TIER / localStorage('forceTier').
-  const caps = detectCaps();
-
+async function init() {
   const canvas = document.getElementById('scene');
   const W = window.innerWidth || 1280, H = window.innerHeight || 720;
 
@@ -143,16 +137,20 @@ function init() {
   // forest's final pass), so it is not multisampled and has no depth or stencil
   // buffer of its own: with `antialias: true` Chrome gave it four samples, filled
   // and resolved every frame for a triangle with no edge in view (2026-11-19).
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, stencil: false, logarithmicDepthBuffer: false });
+  const options = { antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' };
+  const context = canvas.getContext('webgl2', options) || canvas.getContext('webgl', options);
+  if (!context || context.isContextLost()) {
+    showFatal('WebGL unavailable', 'This scene needs WebGL.', 'Try a current browser with hardware acceleration enabled.');
+    return;
+  }
+  detectCaps(context);
+  renderer = new THREE.WebGLRenderer({ canvas, context, ...options });
+  const join = renderer.capabilities.isWebGL2 && new URLSearchParams(location.search).get('join') !== '0';
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));   // PERF: cap DPR 2.0→1.5 ≈ -44% fragments
   renderer.setSize(W, H);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  // PERF: scene + lights are static, so don't re-render shadow maps every frame
-  // (sun + window key + lamp = three single perspective passes — still far
-  // cheaper than one PointLight's 6-face cube map). They are refreshed on
-  // demand during asset load, then frozen —
-  // see the priming block in animate().
+  // The maps change with the sun and the objects that cast shadows (animate below).
   renderer.shadowMap.autoUpdate = false;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   // PHYSICALLY-CORRECT LIGHTING. Explicitly opt into physical light units so
@@ -160,7 +158,7 @@ function init() {
   // the point/spot lights, intrinsic on the RectAreaLight). This is what makes
   // the lamp/laptop read as motivated sources whose pools fade with distance
   // instead of flat game-style fills.
-  renderer.useLegacyLights = false;
+  // Physical light units are the default in three r160.
   // DAYLIGHT TONE MAPPING — AgX (2026 Scandinavian redesign). A neutral, filmic
   // response that desaturates highlights gracefully and keeps material colour
   // honest (walnut stays walnut, the window stays white) instead of ACES's warm,
@@ -187,13 +185,17 @@ function init() {
   roomStuff = new THREE.Group();
   scene.add(roomStuff);
 
-  room = buildRoom(cfg);
+  // GLTFLoader counts parsing as well as the download. Use one manager
+  // for all the models and maps so a fast network cannot expose a blank room.
+  const manager = new THREE.LoadingManager();
+  const assetsReady = new Promise(resolve => { manager.onLoad = resolve; });
+  room = buildRoom(cfg, manager);
   roomStuff.add(room.group);
   // Keep the room's stable array reference: the GLB loads asynchronously and
   // appends all 17 real book meshes after the rest of init has completed.
   interactives = room.interactives;
 
-  deskObjects = buildDeskObjects(room.desk, { projects: PROJECTS });
+  deskObjects = buildDeskObjects(room.desk, { projects: PROJECTS, manager });
   roomStuff.add(deskObjects.group);
   interactives.push(...deskObjects.interactives);
 
@@ -234,21 +236,48 @@ function init() {
   post = buildPostProcessing(renderer, scene, camera);
   try { if (typeof window !== 'undefined') window.__post = post; } catch (e) {}   // live-tuning handle
 
-  window.__sceneReady = true;
-  setTimeout(() => { const l = document.getElementById('loader'); if (l) l.classList.add('hide'); }, 350);
-  animate();
-
-  // The one import that reaches towards the forest. The room does not wait for it and does not need it.
-  // (`join`: whether the forest is brought into the window; a page asked for with ?join=0 keeps the flat sky. It is
-  // built a few milliseconds at a time between the room's frames, and only on the high tier: see js/outside.js)
+  // Start the forest now. It shares the renderer, but does not need the
+  // room's models, and the room does not need to redraw while it grows.
   bindOutside();
-  // Phones and integrated GPUs load the trail separately to keep only one scene in memory.
-  if (caps.tier !== 'high') document.getElementById('trail-link').hidden = false;
-  import('./outside.js').then((module) => {
-    outside = module.createOutside({ renderer, scene, camera, post, glass: room.glass, join: !/[?&]join=0(&|$)/.test(window.location.search),
-      onReady: outsideArrived, onFail: outsideLost });
-    try { window.__outside = outside; } catch (e) {}
-  }).catch((error) => { try { window.__outsideError = String((error && error.stack) || error); } catch (e) {} });
+  const progress = text => { document.querySelector('.loader-text').textContent = text; };
+  const forestReady = import('./outside.js').then(module => {
+    outside = module.createOutside({ renderer, scene, camera, post, glass: room.glass, join,
+      onReady: outsideArrived, onFail: outsideLost, progress });
+    window.__outside = outside;
+    return outside.ready;
+  }).catch(error => {
+    window.__outsideError = String(error.stack || error);
+    outsideLost();
+  });
+
+  await assetsReady;
+  if (window.__cabinLoadError) throw new Error('The cabin model could not load.');
+  // Match the composer's target so the compiled programs are the ones the
+  // first frame will use. Restore the shared renderer before yielding.
+  renderer.setRenderTarget(post.composer.readBuffer);
+  let programs;
+  try { programs = renderer.compileAsync(scene, camera); }
+  finally { renderer.setRenderTarget(null); }
+  await Promise.all([programs, forestReady]);
+  if (outsideReady) {
+    // Even when the window starts out of frame, draw the view through it
+    // once now. This primes its masks, post effects, shadows and wildlife.
+    camera.position.copy(CAM.window.pos);
+    camera.lookAt(CAM.window.look);
+    camera.updateMatrixWorld();
+    post.applyTime(cfg);
+    renderer.shadowMap.needsUpdate = true;
+    outside.frame(0, cfg, true);
+    post.render(0);
+    camera.position.copy(CAM.room.pos);
+    camera.lookAt(CAM.room.look);
+    camera.updateMatrixWorld();
+  } else document.getElementById('trail-link').hidden = false;
+
+  // Submit the complete picture before the loader can become transparent.
+  animate();
+  window.__sceneReady = true;
+  requestAnimationFrame(() => document.getElementById('loader').classList.add('hide'));
 }
 
 function bindEvents() {
@@ -383,6 +412,7 @@ function outsideArrived() {
 // visitor who was outside is back at the window at once.
 function outsideLost() {
   outsideReady = false;
+  document.getElementById('trail-link').hidden = false;
   if (windowProxy) {
     const i = interactives.indexOf(windowProxy);
     if (i >= 0) interactives.splice(i, 1);
@@ -701,23 +731,17 @@ function animate() {
   updateCamera();
   camera.updateMatrixWorld();
 
-  // PERF: shadow maps stay frozen (autoUpdate=false); we mark needsUpdate ourselves
-  // on a tier-driven frame cadence (caps.shadowUpdateEvery) and whenever a late GLB
-  // (cabin/lamp/MacBook) pops in. Sun-frustum refits (lighting.applyTime) and lamp
-  // toggles flag needsUpdate at their source. Real-time sun motion is imperceptible,
-  // so this infrequent refresh still reads as live (and rises under __timeScale).
-  // While the room is hidden the casters are all invisible, so the cadence pauses.
+  // Nothing in a shadow map depends on the eye. Refresh for a new solar
+  // state, a light coming on, and moving books (including the last pose).
   if (roomStuff.visible) {
-    _shadowFrame++;
-    const _cabin = !!window.__cabinLoaded, _lamp = !!window.__lampLoaded, _mac = !!window.__macbookLoaded;
-    if (_cabin !== _shadowAssets.cabin || _lamp !== _shadowAssets.lamp || _mac !== _shadowAssets.macbook) {
+    const moving = room.books.moving;
+    const lamp = deskObjects.lamp.light.visible;
+    if (cfg !== shadowTime || lamp !== lampVisible || moving !== booksMoving || (moving && ++shadowFrame % 2 === 0)) {
       renderer.shadowMap.needsUpdate = true;
-      _shadowAssets.cabin = _cabin; _shadowAssets.lamp = _lamp; _shadowAssets.macbook = _mac;
+      shadowTime = cfg;
+      lampVisible = lamp;
+      booksMoving = moving;
     }
-    // At rest the maps change only as the sun creeps, so the tier's cadence is slow. A shelf book tipping on hover
-    // casts too: while one moves the maps are drawn every other frame, as they always were, so its shadow does not step.
-    const _every = room?.books?.moving ? 2 : ((window.__caps && window.__caps.shadowUpdateEvery) || 4);
-    if (_shadowFrame % _every === 0) renderer.shadowMap.needsUpdate = true;
   }
 
   if (post) {
@@ -841,14 +865,6 @@ function updateCamera() {
   camera.updateProjectionMatrix();
 }
 
-// ---------- WebGL probe + fatal ----------
-function webglAvailable() {
-  try {
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2') || c.getContext('webgl') || c.getContext('experimental-webgl');
-    return !!gl && !(gl.isContextLost && gl.isContextLost());
-  } catch (e) { return false; }
-}
 function showFatal(title, msg, detail) {
   const loader = document.getElementById('loader'); if (loader) loader.classList.add('hide');
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
@@ -856,12 +872,4 @@ function showFatal(title, msg, detail) {
   const f = document.getElementById('fatal'); if (f) f.hidden = false;
 }
 
-// ---------- boot ----------
-(function boot() {
-  if (document.readyState !== 'complete') return setTimeout(boot, 50);
-  if (!webglAvailable()) {
-    return showFatal('WebGL unavailable', 'This scene needs WebGL, which your browser/device isn’t providing.', 'Try a current Chrome, Firefox, Edge, or Safari with hardware acceleration enabled.');
-  }
-  try { init(); }
-  catch (e) { showFatal('Couldn’t start the scene', 'Something went wrong while building the 3D room.', (e && e.stack) || String(e)); }
-})();
+init().catch(e => showFatal('Couldn’t start the scene', 'Something went wrong while building the 3D room.', e.stack || String(e)));

@@ -1,7 +1,7 @@
 // outside.js — what is beyond the cabin's window.
 //
 // The join between the cabin and the forest (js/forest/) is made here and nowhere else. main.js loads this
-// file with one dynamic import once the room is up; if that fails, or anything here throws, the window keeps
+// file while its own assets load; if that fails, or anything here throws, the window keeps
 // the flat sky colour it has always had, the page says nothing, and window.__outsideError says why.
 //
 // How the window is drawn. The room clears to nothing where it is open to the outside. A pass right after
@@ -33,9 +33,7 @@ const FS_VERT = /* glsl */`
 const OPENING = new THREE.Box3(new THREE.Vector3(-4.1, 2.75, -2.29), new THREE.Vector3(-1.38, 5.47, -2.11));
 // What of the forest is left out of the window's picture: its own cabin's walls and window, which are the room's.
 const HIDDEN = ['cabin'];
-const FADE = 1.6;               // seconds for the forest to come up in the window once it is there
-const BUDGET = 6;               // milliseconds of the forest's building to each frame of the room's while it grows
-const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+const BUDGET = 18;              // yield to the loader and the room’s asset callbacks during startup
 
 // Where the room is open to the outside: the alpha its own drawing left. Opaque things write 1; the cleared
 // background 0; the window's pane, a sheet of glass drawn at 0.06, leaves 0.06. It is copied here because the
@@ -220,7 +218,7 @@ const PANE_LEFT = 0.25;
 // the room's picture until the forest is there (`join`: whether to bring it; main.js brings it unless the page was
 // asked for with ?join=0).
 // `onReady`: called once the forest is in the window; `onFail`: called if it is lost (it then never comes back).
-export function createOutside({ renderer, scene, camera, post, glass = null, join = false, onReady = null, onFail = null }) {
+export function createOutside({ renderer, scene, camera, post, glass = null, join = false, onReady = null, onFail = null, progress = () => {} }) {
   const composer = post.composer;
   const renderPass = composer.passes.find((pass) => pass instanceof RenderPass);
   const output = composer.passes.find((pass) => pass instanceof OutputPass);
@@ -255,14 +253,14 @@ export function createOutside({ renderer, scene, camera, post, glass = null, joi
   const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   const size = new THREE.Vector2(), frustum = new THREE.Frustum(), viewProjection = new THREE.Matrix4();
   const eye = new THREE.Vector3(), euler = new THREE.Euler(0, 0, 0, 'YXZ');
-  const view = { position: eye, quaternion: camera.quaternion, fov: camera.fov, aspect: camera.aspect, offset: [1, 1, 0, 0, 1, 1] };
+  const view = { position: eye, quaternion: camera.quaternion, fov: camera.fov, aspect: camera.aspect, clip: new THREE.Vector4(), offset: [1, 1, 0, 0, 1, 1] };
 
   // Only the part of the room's view that the opening can show is drawn: the box the opening's eight corners make on
   // the screen, with a margin for the forest's bloom to spread from, in a render chain of that size, whose camera is
   // the room's own with its view offset to that part (three's setViewOffset: the same picture, pixel for pixel, as
-  // that part of the whole). Its size is let grow and shrink in steps (`QUANTUM`), so that a moving eye does not have
-  // the chain made again every frame; where the box is, it is moved to, inside the view. At the desk the opening is a
-  // strip at the edge of the view; at the window it is most of it.
+  // that part of the whole). Keep the buffers primed for the view at the window.
+  // On the way there and back, a scissor limits shading to the visible part.
+  // Growing and shrinking all the targets during the turn stalls the GPU.
   // The box is cut by the plane the eye sees from (its near plane) before it is put on the screen: at the desk the
   // eye is level with the opening's near edge, and a corner behind it would make the part the whole view (it did:
   // the forest cost as much at the desk, where the opening is a strip at the edge, as at the window).
@@ -287,12 +285,16 @@ export function createOutside({ renderer, scene, camera, post, glass = null, joi
       put(point);
     }
     if (!(x1 >= x0 && y1 >= y0)) { x0 = 0; y0 = 0; x1 = W; y1 = H; }
-    x0 = Math.max(0, Math.floor(x0 - MARGIN)); y0 = Math.max(0, Math.floor(y0 - MARGIN));
-    x1 = Math.min(W, Math.ceil(x1 + MARGIN)); y1 = Math.min(H, Math.ceil(y1 + MARGIN));
-    const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
-    // made again only when the part outgrows it, or is less than half of it
-    if (chain.w < w || chain.h < h || chain.w * chain.h > 2 * w * h) {
-      chain.w = Math.min(W, Math.ceil(w / QUANTUM) * QUANTUM); chain.h = Math.min(H, Math.ceil(h / QUANTUM) * QUANTUM);
+    x0 = THREE.MathUtils.clamp(Math.floor(x0 - MARGIN), 0, W - 1);
+    y0 = THREE.MathUtils.clamp(Math.floor(y0 - MARGIN), 0, H - 1);
+    x1 = THREE.MathUtils.clamp(Math.ceil(x1 + MARGIN), x0 + 1, W);
+    y1 = THREE.MathUtils.clamp(Math.ceil(y1 + MARGIN), y0 + 1, H);
+    const w = x1 - x0, h = y1 - y0;
+    // Keep the largest size until the viewport changes. The scissor below
+    // limits the work as the visible opening shrinks.
+    if (chain.w < w || chain.h < h) {
+      chain.w = Math.min(W, Math.max(chain.w, Math.ceil(w / QUANTUM) * QUANTUM));
+      chain.h = Math.min(H, Math.max(chain.h, Math.ceil(h / QUANTUM) * QUANTUM));
       forest.post.resize(chain.w, chain.h);
       target.setSize(chain.w, chain.h);
     }
@@ -301,6 +303,12 @@ export function createOutside({ renderer, scene, camera, post, glass = null, joi
     out[2] = Math.min(W - chain.w, Math.max(0, Math.round((x0 + x1 - chain.w) / 2)));
     out[3] = Math.min(H - chain.h, Math.max(0, Math.round((y0 + y1 - chain.h) / 2)));
     out[4] = chain.w; out[5] = chain.h;
+    // Normalized, bottom-left origin. Keep the complete footprint of both
+    // blur kernels (four texels at quarter and eighth size) plus filtering.
+    const pad = Math.ceil(64 / forest.post.scale);
+    view.clip.set(Math.max(0, (x0 - out[2] - pad) / chain.w), Math.max(0, 1 - (y1 - out[3] + pad) / chain.h),
+      Math.min(1, (x1 - out[2] + pad) / chain.w), Math.min(1, 1 - (y0 - out[3] - pad) / chain.h));
+    chain.visibleWidth = w;
     return out;
   }
 
@@ -327,10 +335,7 @@ export function createOutside({ renderer, scene, camera, post, glass = null, joi
   }
 
   async function bring() {
-    // Only the high tier brings it (a desktop's or a laptop's own GPU: caps.js); the others keep the flat sky. The
-    // mid tier is a phone's or a tablet's Apple GPU, an Intel one, or a browser that will not say: the forest asks a
-    // second scene's worth of memory and three seconds of building of them, beside a room that is already dear.
-    if (!window.__caps || window.__caps.tier !== 'high') { settled = true; return; }
+    progress('growing the forest…');
     const [{ createForestSlowly }, { UNIT }, { currentHour }] = await Promise.all([
       import('./forest/index.js'), import('./forest/plants/cabin.js'), import('./solar.js')]);
     // What takes the visitor's pointer and wheel for the forest: an element over the canvas that lets everything
@@ -339,15 +344,20 @@ export function createOutside({ renderer, scene, camera, post, glass = null, joi
     input.className = 'outside-input';
     input.style.cssText = 'position:fixed;inset:0;z-index:1;pointer-events:none;touch-action:none;';
     document.body.append(input);
-    // Built a few milliseconds at a time, between the room's frames: the room goes on being drawn while it grows.
+    // The room loads and compiles alongside the forest, behind the same loader.
     // (`built`: each step and what it took, for the tools.)
     const started = performance.now();
     built.steps = [];
+    let painting = false;
     const grown = await createForestSlowly({ renderer, element: input, hour: currentHour() },
-      { budget: BUDGET, onStep: (what, ms) => built.steps.push([what, +ms.toFixed(1)]) });
+      { budget: BUDGET, onStep(what, ms) {
+        built.steps.push([what, +ms.toFixed(1)]);
+        if (!painting && what.startsWith('life:')) { painting = true; progress('painting the wildlife…'); }
+      } });
     if (failed) { grown.dispose(); return; }                     // (given up on while it grew)
     forest = grown;
     built.ms = performance.now() - started;
+    progress('letting in the light…');
     await warm();
     if (failed) return;
     built.warm = performance.now() - started - built.ms;
@@ -365,12 +375,12 @@ export function createOutside({ renderer, scene, camera, post, glass = null, joi
     toForest = (p, out) => out.set(home[0] + UNIT * p.x, home[1] + UNIT * p.y, home[2] + UNIT * (p.z - 2.3));
     resize();
     window.addEventListener('resize', resize);
-    show = 0;
+    show = 1;
     setLive(true);
     settled = true;
     if (onReady) onReady();
   }
-  if (join) bring().catch((error) => fail(error));
+  const ready = join ? bring().catch((error) => fail(error)) : Promise.resolve();
 
   // What the forest's first frame would otherwise do all at once (half a second, held), done beforehand and spread
   // out: each of its textures sent to the GPU, a few to a frame, and every program its scene needs compiled where
@@ -379,7 +389,7 @@ export function createOutside({ renderer, scene, camera, post, glass = null, joi
   // (the forest's own: js/forest/index.js `warm`. Once sent, a painted sheet's pixels are let go, so a lost WebGL
   // context could not be recovered from: the window then goes back to its flat sky.)
   async function warm() {
-    built.textures = await forest.warm({ budget: BUDGET, between: nextFrame });
+    built.textures = await forest.warm({ budget: BUDGET });
     renderer.domElement.addEventListener('webglcontextlost', () => fail(new Error('the WebGL context was lost')), { once: true });
   }
 
@@ -399,7 +409,7 @@ export function createOutside({ renderer, scene, camera, post, glass = null, joi
   let lastWindowTime = -Infinity, pendingWindowDt = 0, closed = false, sinceAsked = 0;
   // (for the tools: how many frames found nothing open and drew nothing; `off` draws everything whatever was answered)
   const unseen = { frames: 0, off: false };
-  function drawWindow(t, dt, cfg) {
+  function drawWindow(t, dt, cfg, prime) {
     const u = beyond.material.uniforms;
     camera.updateMatrixWorld();
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -413,8 +423,6 @@ export function createOutside({ renderer, scene, camera, post, glass = null, joi
     opening.enabled = beyond.enabled = true;
     pendingWindowDt = Math.min(0.1, pendingWindowDt + dt);
     if (closed && !unseen.off && closedUnder.equals(viewProjection)) {
-      // (the fade goes on, so that the first look at the window finds the forest in it as it does now)
-      show = Math.min(1, show + dt / FADE);
       u.uShow.value = show;
       if (glass) glass.material.opacity = paneOpacity * (1 - (1 - PANE_LEFT) * show);
       regrade.enabled = false;
@@ -426,12 +434,11 @@ export function createOutside({ renderer, scene, camera, post, glass = null, joi
     }
     // (asked once the view stands still, and not again of a view already known to be open: the answer counts only for
     // the view it was asked under)
-    if (still && !opening.pending && !openUnder.equals(viewProjection)) opening.ask = asking.copy(viewProjection);
-    if (show === 1 && regrade.enabled && chain.w > 0 && chain.w < size.x * 0.3 &&
+    if ((prime || still) && !opening.pending && !openUnder.equals(viewProjection)) opening.ask = asking.copy(viewProjection);
+    if (show === 1 && regrade.enabled && chain.w > 0 && chain.visibleWidth < size.x * 0.3 &&
         t - lastWindowTime < 1 / 30 && lastWindowProjection.equals(viewProjection)) return;
     lastWindowProjection.copy(viewProjection);
     lastWindowTime = t;
-    show = Math.min(1, show + dt / FADE);
     toForest(camera.position, eye);
     euler.setFromQuaternion(camera.quaternion, 'YXZ');
     const free = forest.nav.state.free;
@@ -470,12 +477,14 @@ export function createOutside({ renderer, scene, camera, post, glass = null, joi
   }
 
   // Every frame, before the room is drawn. `t` is the room's clock, in seconds; `cfg` the hour's state (solar.js).
-  function frame(t, cfg) {
+  function frame(t, cfg, prime = false) {
     const dt = tick(t);
     if (!live) return;
     try {
       beyond.material.uniforms.uSky.value.set(cfg.sky[1]);
-      if (forest) drawWindow(t, dt, cfg);
+      // A zero-duration frame leaves wildlife at rest and delays its first
+      // simulation step until the visitor turns toward the window.
+      if (forest) drawWindow(t, prime ? 1 / 60 : dt, cfg, prime);
     } catch (error) { fail(error, cfg); }
   }
 
@@ -576,7 +585,7 @@ export function createOutside({ renderer, scene, camera, post, glass = null, joi
   return {
     get live() { return live; }, get forest() { return forest; }, get failed() { return failed; },
     get outdoors() { return outdoors; }, get settled() { return settled; }, built, unseen,
-    setLive, frame, check, dispose, goOut, comeIn, drawOutdoors,
+    ready, setLive, frame, check, dispose, goOut, comeIn, drawOutdoors,
     // (for the tools: the forest's eye for the room's present view, and how far the window's picture has come up)
     eyeOf: (out = new THREE.Vector3()) => (toForest ? toForest(camera.position, out) : null),
     get show() { return show; },

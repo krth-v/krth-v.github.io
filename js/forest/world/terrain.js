@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/three.module.min.js';
 import { WORLD, LEGACY, createLand, creek as creekAt } from './land.js';
 
 // The forest's footprint in metres (land.js says how it lies). +x and -z are the axes solar.js uses for
@@ -129,7 +129,8 @@ export function createTerrain(seed = 7) {
           for (let j = z0; j <= z1; j++) for (let i = x0; i <= x1; i++) {
             bounds.expandByPoint(vertex.fromArray(position, (first + j * (nx + 1) + i) * 3));
           }
-          tiles.push({ bounds: bounds.expandByScalar(0.001), start, end: index.length, visible: true });
+          tiles.push({ bounds: bounds.expandByScalar(0.001), start, end: index.length, visible: true,
+            origin: first + z0 * (nx + 1) + x0, stride: nx + 1, width: x1 - x0 + 1, height: z1 - z0 + 1 });
         }
       }
     }
@@ -138,21 +139,61 @@ export function createTerrain(seed = 7) {
     geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(normal), 3));
     geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2));
     geometry.setAttribute('aGround', new THREE.BufferAttribute(new Float32Array(ground), 4));        // what the floor is painted as (land.js paint)
-    allIndices = new Uint32Array(index);
+    const Index = position.length / 3 < 65536 ? Uint16Array : Uint32Array;
+    allIndices = new Index(index);
     geometry.setIndex(new THREE.BufferAttribute(allIndices.slice(), 1).setUsage(THREE.DynamicDrawUsage));
     geometry.setDrawRange(0, allIndices.length);
     return geometry;
   }
 
   const tiles = [];
-  let allIndices;
+  let allIndices, batch = null, visibleIndices = 0;
+  // The ground never changes. On WebGL implementations with multi-draw,
+  // upload the tiles once in their original order and change only the list
+  // of visible ranges. Keep the one-draw fallback for other implementations.
+  function mesh(renderer, material) {
+    const source = geometry || (geometry = build());
+    visibleIndices = allIndices.length;
+    if (!renderer.extensions.has('WEBGL_multi_draw')) return new THREE.Mesh(source, material);
+
+    const vertices = tiles.reduce((n, t) => n + t.width * t.height, 0);
+    batch = new THREE.BatchedMesh(tiles.length, vertices, allIndices.length, material);
+    batch.perObjectFrustumCulled = batch.frustumCulled = batch.sortObjects = false;
+    for (const tile of tiles) {
+      const { origin, stride, width, height, start, end } = tile;
+      const part = new THREE.BufferGeometry();
+      // Each tile has its own local vertex numbers. Border vertices are
+      // shared by the height queries, so copy their exact stored values.
+      for (const [name, attribute] of Object.entries(source.attributes)) {
+        const size = attribute.itemSize, data = new Float32Array(width * height * size);
+        for (let j = 0; j < height; j++) {
+          const offset = (origin + j * stride) * size;
+          data.set(attribute.array.subarray(offset, offset + width * size), j * width * size);
+        }
+        part.setAttribute(name, new THREE.BufferAttribute(data, size));
+      }
+      const indices = new Uint16Array(end - start);
+      for (let k = start; k < end; k++) {
+        const local = allIndices[k] - origin;
+        indices[k - start] = Math.floor(local / stride) * width + local % stride;
+      }
+      part.setIndex(new THREE.BufferAttribute(indices, 1));
+      tile.id = batch.addGeometry(part);
+    }
+    return batch;
+  }
+
   function cull(frustum) {
     let changed = false;
     for (const tile of tiles) {
       const visible = frustum.intersectsBox(tile.bounds);
-      if (tile.visible !== visible) { tile.visible = visible; changed = true; }
+      if (tile.visible === visible) continue;
+      tile.visible = visible;
+      visibleIndices += (visible ? 1 : -1) * (tile.end - tile.start);
+      if (batch) batch.setVisibleAt(tile.id, visible);
+      changed = true;
     }
-    if (!changed) return;
+    if (batch || !changed) return;
     const dest = geometry.index;
     let count = 0;
     for (const tile of tiles) {
@@ -196,7 +237,8 @@ export function createTerrain(seed = 7) {
     return [gx * ease, gz * ease];
   }
   return {
-    heightAt, base, natural, land, surfaceAt, slopeAt, cull,
+    heightAt, base, natural, land, surfaceAt, slopeAt, cull, mesh,
+    get visibleIndices() { return visibleIndices; },
     cutBy(fn) { cut = fn; geometry = null; },
     get geometry() { return geometry || (geometry = build()); },
     *grow() { if (!geometry) geometry = yield* buildSteps(); },

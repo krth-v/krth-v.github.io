@@ -58,11 +58,15 @@ const toHsl = ([R, G, B]) => {
 const blend = (a, b, t) => { const p = rgb(a), q = rgb(b); return toHsl([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t]); };
 const D = Math.PI / 180;
 
-export function paintPlate(sheet, built, look) {
-  const canvas = makeCanvas(W, H), ctx = canvas.getContext('2d'), C = sheet.coat, r = rng(sheet.seed ?? 211);
-  const ragged = look.paint.ragged, n1 = noise3(sheet.seed ?? 211), n2 = noise3((sheet.seed ?? 211) + 17);
-  const box = (cell) => [Math.floor(cell[0] * W), Math.floor(cell[1] * H), Math.ceil(cell[2] * W), Math.ceil(cell[3] * H)];
-  const high = Math.max(...sheet.shape.plate.side.top.map((p) => p[2])), unit = high / 1.4;
+const box = (cell) => [Math.floor(cell[0] * W), Math.floor(cell[1] * H), Math.ceil(cell[2] * W), Math.ceil(cell[3] * H)];
+const heightOf = sheet => Math.max(...sheet.shape.plate.side.top.map(p => p[2]));
+const STEP = 3;
+
+// Computing these small colour grids is most of the work in a coat. It
+// needs the animal's surface, but neither a canvas nor a graphics context.
+export function plateColours(sheet, built) {
+  const cells = [], C = sheet.coat, unit = heightOf(sheet) / 1.4;
+  const n1 = noise3(sheet.seed ?? 211), n2 = noise3((sheet.seed ?? 211) + 17);
   const tones = { light: [2, -4, 9], shade: [-3, 3, -9], ...(C.tones || {}) }, turn = { top: 1, under: 1, ...(C.turn || {}) };
   const planes = (C.planes || []).map((pl) => ({ ...pl, cos: Math.cos((pl.turn || 0) * D), sin: Math.sin((pl.turn || 0) * D) }));
 
@@ -125,11 +129,10 @@ export function paintPlate(sheet, built, look) {
   };
   // Lays one cell from `colourAt(u, v)`, with a margin of 6 texels round it repeating its edge: worked out for every
   // STEP by STEP texels and drawn up smoothly (a field's edge is then a few texels wide: millimetres on the animal).
-  const STEP = 3;
   const fill = (cell, colourAt) => {
     const [x0, y0, x1, y1] = box(cell), w = x1 - x0, h = y1 - y0, M = 6;
     const ox = Math.max(0, x0 - M), oy = Math.max(0, y0 - M), ex = Math.min(W, x1 + M), ey = Math.min(H, y1 + M);
-    const gc = Math.ceil((ex - ox) / STEP), gr = Math.ceil((ey - oy) / STEP), small = makeCanvas(gc, gr), sctx = small.getContext('2d'), data = sctx.createImageData(gc, gr);
+    const gc = Math.ceil((ex - ox) / STEP), gr = Math.ceil((ey - oy) / STEP), data = new ImageData(gc, gr);
     for (let gy = 0; gy < gr; gy += 1) {
       const v = Math.min(1, Math.max(0, (oy + (gy + 0.5) * STEP - y0) / h));
       for (let gx = 0; gx < gc; gx += 1) {
@@ -137,16 +140,10 @@ export function paintPlate(sheet, built, look) {
         data.data[k] = c[0]; data.data[k + 1] = c[1]; data.data[k + 2] = c[2]; data.data[k + 3] = 255;
       }
     }
-    sctx.putImageData(data, 0, 0);
-    ctx.save();
-    ctx.beginPath(); ctx.rect(ox, oy, ex - ox, ey - oy); ctx.clip();
-    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(small, ox, oy, gc * STEP, gr * STEP);
-    ctx.restore();
+    cells.push({ ox, oy, ex, ey, data });
   };
 
-  // ---- the body, and the limbs (the whole sheet is first laid in the animal's ground colour: nothing of it is bare)
-  ctx.fillStyle = css(C.rules[0].colour); ctx.fillRect(0, 0, W, H);
+  // ---- the body, and the limbs
   const S = built.surface;
   const _c = { x: 0, y: 0, z: 0 };
   const litBody = facing(S.body, (u, v) => { const s = S.at(S.body(u, v).t); _c.x = s.cx; _c.y = s.cy; _c.z = 0; return _c; }, 200, 64);
@@ -172,6 +169,25 @@ export function paintPlate(sheet, built, look) {
     return shift(mix(C.antler, shift(C.antler, 4, -4, 10), tip > 0.3 ? 1 : 0), 0, 0, -6 * under);
   });
   fill(PCELLS.eye, (u, v) => (Math.hypot(u - 0.5, v - 0.5) < 0.2 ? C.eye.pupil : C.eye.iris));
+
+  return cells;
+}
+
+export function paintPlate(sheet, built, look, cells = plateColours(sheet, built)) {
+  const canvas = makeCanvas(W, H), ctx = canvas.getContext('2d'), C = sheet.coat, r = rng(sheet.seed ?? 211);
+  const ragged = look.paint.ragged, high = heightOf(sheet), unit = high / 1.4;
+  // Keep every raster and downsampling pass on the original DOM canvases.
+  // OffscreenCanvas can round the edges of a brush stroke differently.
+  ctx.fillStyle = css(C.rules[0].colour); ctx.fillRect(0, 0, W, H);
+  for (const { ox, oy, ex, ey, data } of cells) {
+    const small = makeCanvas(data.width, data.height);
+    small.getContext('2d').putImageData(data, 0, 0);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(ox, oy, ex - ox, ey - oy); ctx.clip();
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(small, ox, oy, data.width * STEP, data.height * STEP);
+    ctx.restore();
+  }
 
   // ---- guard hairs: strokes dragged across the edges where two fields meet, the way the hair lies
   const px = ctx.getImageData(0, 0, W, H).data;
