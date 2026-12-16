@@ -78,10 +78,11 @@
     <h1>The Mathematics of Diffusion Models</h1>
     <p class="byline">Krutharth Vaddiyar · <time datetime="2026-06">June 2026</time> · ~20 min read</p>
     <p>
-      How do you turn pure noise into a photograph? The answer is a beautiful piece of
-      applied probability. This is a from-scratch derivation of denoising diffusion
-      probabilistic models &mdash; from the forward corruption process all the way to the
-      surprisingly simple loss function that makes them work.
+      Denoising diffusion probabilistic models (DDPMs) generate images by starting from Gaussian
+      noise and removing it a little at a time. Ho, Jain and Abbeel's 2020 version reached an FID
+      of 3.17 on CIFAR-10, and its loss is a mean-squared error on the noise added to each training
+      image. This post derives that model from scratch, starting with the forward noising process
+      and ending with the loss and the sampler.
     </p>
   </header>
 
@@ -107,7 +108,7 @@
     </ul>
     <div class="toc-part">Wrap-up</div>
     <ul>
-      <li><a href="#takeaways">Takeaways</a></li>
+      <li><a href="#closing">Closing notes</a></li>
     </ul>
   </nav>
 
@@ -116,48 +117,46 @@
 
     <h2 id="big-picture">The big picture</h2>
     <p>
-      A generative model wants to learn a data distribution \(q(\x_0)\) &mdash; say, the
-      distribution over all natural images &mdash; well enough to draw new samples from it.
-      Diffusion models attack this with a deceptively simple idea, split into two halves that map
-      cleanly onto the two things we ever do with a model: <strong>train</strong> it, then
-      <strong>sample</strong> from it.
+      A generative model learns a data distribution \(q(\x_0)\), such as the distribution of
+      natural photographs, well enough to draw new samples from it. A diffusion model splits this
+      job into two halves, and they line up with the two things we do with any model: train it,
+      then sample from it.
     </p>
     <p>
-      During <strong>training</strong>, a fixed <em>forward process</em> gradually destroys a real
-      data point by adding a little Gaussian noise over and over, across \(T\) steps, until nothing
-      remains but static. This direction requires no learning &mdash; we just use it to manufacture
-      (noisy image, known noise) pairs and teach a network to predict the noise.
+      Training uses a fixed <em>forward process</em>. It takes a real data point and adds a little
+      Gaussian noise at each of \(T\) steps until only static is left. Nothing in this direction
+      is learned. We use it to manufacture pairs of a noisy image and the noise that went into it,
+      and a network learns to predict the noise from the noisy image.
     </p>
     <p>
-      During <strong>inference</strong>, we run the learned <em>reverse process</em>: starting from
-      pure noise, the network removes a little noise at each step until a clean sample emerges. If
-      the forward steps are small enough, each reverse step is itself approximately Gaussian, so the
-      network only ever has to predict the mean of a Gaussian. That is the whole game.
+      Sampling runs the learned <em>reverse process</em>. It starts from pure noise, and at each
+      step the network removes a little of it until a clean sample is left. When the forward steps
+      are small, each reverse step is close to Gaussian, so at every step the network only has to
+      predict the mean of a Gaussian.
     </p>
     <p>
-      The rest of this post follows exactly that split. After setting up the forward process, Part I
-      derives everything needed to <strong>train</strong> the model and ends with a five-line
-      training loop. Part II uses the trained network to <strong>generate</strong> samples. Along
-      the way there are four interactive figures &mdash; drag the sliders and press play; the
-      animations run the real equations.
+      The post follows the same split. After the forward process, Part I derives the training
+      objective and ends with a five-line training loop, and Part II uses the trained network to
+      generate samples. The four figures are interactive: drag the sliders or press play, and the
+      animations compute the same equations as the text.
     </p>
 
     <div class="callout">
       <div class="callout-label">Notation</div>
       <p style="margin-bottom:0.5rem;">
         \(\x_0 \sim q(\x_0)\) is a real data point. \(\x_1,\dots,\xt,\dots,\x_T\) are
-        progressively noisier versions, with \(\x_T\) essentially pure noise. We write
-        \(\N(\x;\,\boldsymbol{\mu},\boldsymbol{\Sigma})\) for a Gaussian density in \(\x\) with
-        mean \(\boldsymbol{\mu}\) and covariance \(\boldsymbol{\Sigma}\), and \(\mathbf{I}\) for
+        progressively noisier versions, and \(\x_T\) is close to pure noise.
+        \(\N(\x;\,\boldsymbol{\mu},\boldsymbol{\Sigma})\) is a Gaussian density in \(\x\) with
+        mean \(\boldsymbol{\mu}\) and covariance \(\boldsymbol{\Sigma}\), and \(\mathbf{I}\) is
         the identity matrix.
       </p>
     </div>
 
     <h2 id="forward">The forward process</h2>
     <p>
-      We define the forward process as a Markov chain that adds Gaussian noise according to a
-      fixed <strong>variance schedule</strong> \(\beta_1,\dots,\beta_T\), with each
-      \(\beta_t \in (0,1)\) small. A single step is
+      The forward process is a Markov chain that adds Gaussian noise according to a fixed
+      <strong>variance schedule</strong> \(\beta_1,\dots,\beta_T\), with each
+      \(\beta_t \in (0,1)\) small. One step is
     </p>
     <div class="key-eq">
     \[
@@ -165,29 +164,28 @@
     \]
     </div>
     <p>
-      Read this carefully. At each step we take the previous image, <em>shrink</em> it by a factor
-      \(\sqrt{1-\beta_t}\) (pulling it toward the origin), then add zero-mean Gaussian noise with
-      variance \(\beta_t\). The shrink factor matters: without it, repeatedly adding noise would
-      make the variance blow up. With it, the process converges to a standard normal, as we will
-      verify. Because the chain is Markov, the joint distribution of the whole trajectory
-      factorizes:
+      Each step scales the previous image by \(\sqrt{1-\beta_t}\), which pulls it toward the
+      origin, and then adds zero-mean Gaussian noise with variance \(\beta_t\). The scaling keeps
+      the variance bounded. If we only added noise, the variance would grow with every step; with
+      the scaling, the chain converges to a standard normal, as Part I shows. Because the
+      chain is Markov, the joint distribution of a whole trajectory factorizes:
     </p>
     \[
       q(\x_{1:T} \mid \x_0) \;=\; \prod_{t=1}^{T} q(\xt \mid \x_{t-1}).
     \]
     <p>
-      The figure below shows this in action on a 2D dataset. Each point is an \(\x_0\); as you
-      advance \(t\), every point is shrunk and jittered until the structured shape dissolves into a
-      featureless Gaussian blob. This is precisely the data the network will learn to reverse.
+      Figure 1 runs this on a 2D dataset. Each point is one \(\x_0\). As \(t\) increases, every
+      point is scaled and jittered, and the two moons spread into a round Gaussian blob. The
+      network has to learn to run this process backward.
     </p>
 
     <!-- ───────────── FIGURE 1: forward noising (2D) ───────────── -->
     <figure class="fig" id="fig-forward">
-      <div class="fig-title">Figure 1 &mdash; The forward process dissolving data into noise</div>
+      <div class="fig-title">Figure 1. The forward process turning data into noise</div>
       <div class="fig-sub">
-        A 2D dataset (two interleaving moons) corrupted by the forward kernel. Drag the slider to
-        change the timestep \(t\), or press play. Points follow the exact closed form
-        \(\xt=\sqrt{\bar\alpha_t}\,\x_0+\sqrt{1-\bar\alpha_t}\,\eps\).
+        A 2D dataset of two interleaving moons, corrupted by the forward kernel. Drag the slider to
+        change the timestep \(t\), or press play. The points follow the closed form
+        \(\xt=\sqrt{\bar\alpha_t}\,\x_0+\sqrt{1-\bar\alpha_t}\,\eps\), derived in Part I.
       </div>
       <div class="fig-canvas-wrap"><div id="forward-canvas"></div></div>
       <div class="fig-controls">
@@ -196,26 +194,25 @@
         <span class="fig-readout" id="forward-readout">t = 0</span>
         <button class="fig-btn" id="forward-reset">Reset</button>
       </div>
-      <div class="fig-note">As \(t\to T\), \(\bar\alpha_t\to 0\): the data forgets its shape and becomes \(\N(\mathbf{0},\mathbf{I})\).</div>
+      <div class="fig-note">As \(t\to T\), \(\bar\alpha_t\to 0\), and the data loses its shape and becomes \(\N(\mathbf{0},\mathbf{I})\).</div>
     </figure>
 
     <!-- ═══════════════════ PART I: TRAINING ═══════════════════ -->
     <div class="part-divider"><span>Part I · Training</span></div>
 
     <p>
-      Everything in this part exists to answer one question: <em>what should the network learn, and
-      how do we turn real data into a training signal for it?</em> The answer hinges on a single
-      closed-form identity, so we derive that first.
+      Part I works out what the network should learn and how to turn real data into a training
+      signal for it. All of it rests on one closed-form identity, so we derive that first.
     </p>
 
     <h3 id="trick">Jumping to any time \(t\) (the reparameterization trick)</h3>
     <p>
-      Sampling \(\xt\) by simulating \(t\) sequential steps would be painfully slow during
-      training. The first piece of real magic is that we can jump directly from \(\x_0\) to
-      \(\xt\) in closed form. The tool is the <strong>reparameterization trick</strong>: a sample
-      from \(\N(\boldsymbol{\mu},\sigma^2\mathbf{I})\) can be written as
-      \(\boldsymbol{\mu} + \sigma\,\eps\) where \(\eps \sim \N(\mathbf{0},\mathbf{I})\). So one
-      forward step is
+      Getting each \(\xt\) by simulating \(t\) noising steps in a row would make training slow. We
+      can skip the simulation and go from \(\x_0\) to \(\xt\) in closed form. The tool is the
+      <strong>reparameterization trick</strong>: a sample from
+      \(\N(\boldsymbol{\mu},\sigma^2\mathbf{I})\) can be written as
+      \(\boldsymbol{\mu} + \sigma\,\eps\) with \(\eps \sim \N(\mathbf{0},\mathbf{I})\). One forward
+      step becomes
     </p>
     \[
       \xt \;=\; \sqrt{1-\beta_t}\,\x_{t-1} \;+\; \sqrt{\beta_t}\,\eps_{t-1},
@@ -223,8 +220,8 @@
     \]
     <p>
       Define \(\alpha_t := 1-\beta_t\) and the cumulative product
-      \(\bar\alpha_t := \prod_{s=1}^{t}\alpha_s\). Substitute the expression for \(\x_{t-1}\)
-      into the one for \(\xt\) and watch the noise terms combine:
+      \(\bar\alpha_t := \prod_{s=1}^{t}\alpha_s\). Substituting the expression for \(\x_{t-1}\)
+      into the one for \(\xt\) leaves two noise terms:
     </p>
     \[
       \begin{aligned}
@@ -234,11 +231,11 @@
       \end{aligned}
     \]
     <p>
-      Here we use a standard fact: the sum of independent zero-mean Gaussians is Gaussian, and
-      <em>variances add</em>. The combined noise term has variance
+      A sum of independent zero-mean Gaussians is Gaussian, and the <em>variances add</em>. The
+      combined noise has variance
       \(\alpha_t(1-\alpha_{t-1}) + (1-\alpha_t) = 1 - \alpha_t\alpha_{t-1}\), so the two terms
-      collapse into a single \(\sqrt{1-\alpha_t\alpha_{t-1}}\,\bar\eps\). Continuing this collapse
-      all the way down to \(\x_0\) gives the key closed form:
+      collapse into a single \(\sqrt{1-\alpha_t\alpha_{t-1}}\,\bar\eps\). Repeating this all the
+      way down to \(\x_0\) gives the closed form
     </p>
     <div class="key-eq">
     \[
@@ -246,7 +243,7 @@
     \]
     </div>
     <p>
-      or equivalently, in reparameterized form,
+      or, in reparameterized form,
     </p>
     <div class="key-eq">
     \[
@@ -255,22 +252,21 @@
     \]
     </div>
     <p>
-      This single equation is the workhorse of training: it lets us produce a noisy image at
-      <em>any</em> noise level in one shot. It also confirms the design intuition: as \(t\to T\),
-      the schedule is chosen so that \(\bar\alpha_t \to 0\), which sends the mean to \(\mathbf{0}\)
-      and the variance to \(\mathbf{I}\). Hence \(q(\x_T)\approx\N(\mathbf{0},\mathbf{I})\)
-      regardless of the starting image &mdash; exactly the pure-noise prior we will sample from in
-      Part II. The 1D figure below makes that convergence visible: a structured data density
-      \(q(\x_0)\) smoothly relaxes into a unit Gaussian as \(\bar\alpha_t\) shrinks.
+      Training uses \((\star)\) constantly, since it produces a noisy image at <em>any</em> noise
+      level in one step. It also confirms that the chain ends in noise. The schedule is chosen so
+      that \(\bar\alpha_t \to 0\) as \(t\to T\), which sends the mean to \(\mathbf{0}\) and the
+      variance to \(\mathbf{I}\). So \(q(\x_T)\approx\N(\mathbf{0},\mathbf{I})\) no matter which
+      image we started with, and Part II starts its samples from this pure-noise prior. Figure 2
+      shows the convergence in 1D: a two-humped data density \(q(\x_0)\) relaxes into a unit
+      Gaussian as \(\bar\alpha_t\) shrinks.
     </p>
 
     <!-- ───────────── FIGURE 2: 1D distribution morph ───────────── -->
     <figure class="fig" id="fig-morph">
-      <div class="fig-title">Figure 2 &mdash; The marginal \(q(\xt)\) relaxing to a unit Gaussian</div>
+      <div class="fig-title">Figure 2. The marginal \(q(\xt)\) relaxing to a unit Gaussian</div>
       <div class="fig-sub">
-        Starting from a bimodal data density, the curve shows \(q(\xt)\) implied by \((\star)\) as
-        \(t\) increases. The dashed curve is the target \(\N(0,1)\) prior. Notice how quickly
-        structure is washed out.
+        The solid curve is \(q(\xt)\) for a bimodal data density, computed from \((\star)\) as
+        \(t\) increases. The dashed curve is the \(\N(0,1)\) prior.
       </div>
       <div class="fig-canvas-wrap"><div id="morph-canvas"></div></div>
       <div class="fig-controls">
@@ -287,22 +283,24 @@
 
     <h3 id="schedule">The noise schedule, visualized</h3>
     <p>
-      The whole process is governed by the choice of \(\beta_t\). The original DDPM uses a
-      <strong>linear schedule</strong>, increasing \(\beta_t\) linearly from \(\beta_1=10^{-4}\) to
+      The choice of \(\beta_t\) sets how fast the data turns into noise. The original DDPM uses a
+      <strong>linear schedule</strong>: \(\beta_t\) rises linearly from \(\beta_1=10^{-4}\) to
       \(\beta_T=0.02\) over \(T=1000\) steps. From \(\beta_t\) we get \(\alpha_t = 1-\beta_t\) and
-      the cumulative \(\bar\alpha_t=\prod_{s\le t}\alpha_s\). It is \(\bar\alpha_t\) that actually
-      matters &mdash; equation \((\star)\) shows \(\sqrt{\bar\alpha_t}\) is the surviving
-      <em>signal</em> and \(\sqrt{1-\bar\alpha_t}\) the accumulated <em>noise</em>. The figure lets
-      you compare the linear schedule against a cosine schedule, which keeps more signal in the
-      middle of the trajectory and tends to help sample quality.
+      the cumulative \(\bar\alpha_t=\prod_{s\le t}\alpha_s\). The number to watch is
+      \(\bar\alpha_t\): by \((\star)\), \(\sqrt{\bar\alpha_t}\) multiplies the surviving
+      <em>signal</em> and \(\sqrt{1-\bar\alpha_t}\) multiplies the accumulated <em>noise</em>.
+      Figure 3 compares the linear schedule with the cosine schedule of Nichol and Dhariwal (2021).
+      They noticed that on small images the linear schedule reaches near-pure noise well before
+      \(t=T\), so the last stretch of steps does little. The cosine schedule keeps more signal
+      through the middle of the chain.
     </p>
 
     <!-- ───────────── FIGURE 3: schedule plots ───────────── -->
     <figure class="fig" id="fig-schedule">
-      <div class="fig-title">Figure 3 &mdash; Noise schedules: \(\beta_t,\ \alpha_t,\ \bar\alpha_t\)</div>
+      <div class="fig-title">Figure 3. Noise schedules: \(\beta_t,\ \alpha_t,\ \bar\alpha_t\)</div>
       <div class="fig-sub">
-        How signal decays over the \(T=1000\) steps. \(\bar\alpha_t\) is the fraction of the
-        original signal's variance that survives to step \(t\). Toggle between schedules.
+        How the signal decays over \(T=1000\) steps. \(\bar\alpha_t\) is the fraction of the
+        original signal's variance left at step \(t\). The buttons switch between the two schedules.
       </div>
       <div class="fig-canvas-wrap"><div id="schedule-canvas"></div></div>
       <div class="fig-controls">
@@ -319,11 +317,11 @@
 
     <h3 id="objective">The training objective: from ELBO to a simple loss</h3>
     <p>
-      We want to choose parameters \(\theta\) so the model's marginal \(p_\theta(\x_0)\) puts high
-      probability on real data. We cannot maximize \(\log p_\theta(\x_0)\) directly &mdash; it is an
-      intractable integral over all trajectories &mdash; so we lower-bound it. The trick, the same
-      one behind the variational autoencoder, is to introduce the forward process \(q\) as an
-      approximate posterior and apply Jensen's inequality:
+      We want parameters \(\theta\) for which the model's marginal \(p_\theta(\x_0)\) puts high
+      probability on real data. We can't train on \(\log p_\theta(\x_0)\) directly, because it is
+      an integral over every possible trajectory and has no closed form. So we work with a lower
+      bound on it. The trick is the same one used in the variational autoencoder: treat the forward
+      process \(q\) as an approximate posterior and apply Jensen's inequality.
     </p>
     \[
       \begin{aligned}
@@ -334,12 +332,12 @@
       \end{aligned}
     \]
     <p>
-      The right-hand side is the <strong>evidence lower bound</strong> (ELBO). We minimize its
-      negative, \(\L := \E_q\!\big[-\log \tfrac{p_\theta(\x_{0:T})}{q(\x_{1:T}\mid\x_0)}\big]\). The
-      decisive manipulation is to rewrite each forward step with Bayes' rule conditioned on
-      \(\x_0\), namely \(q(\xt\mid\x_{t-1}) = \tfrac{q(\x_{t-1}\mid\xt,\x_0)\,q(\xt\mid\x_0)}{q(\x_{t-1}\mid\x_0)}\)
-      (using the Markov property). The \(q(\xt\mid\x_0)/q(\x_{t-1}\mid\x_0)\) factors telescope, and
-      the bound reorganizes into a clean sum of KL divergences:
+      The right-hand side is the <strong>evidence lower bound</strong> (ELBO), and we minimize its
+      negative, \(\L := \E_q\!\big[-\log \tfrac{p_\theta(\x_{0:T})}{q(\x_{1:T}\mid\x_0)}\big]\). To
+      make it computable, rewrite each forward step with Bayes' rule, conditioning on \(\x_0\):
+      \(q(\xt\mid\x_{t-1}) = \tfrac{q(\x_{t-1}\mid\xt,\x_0)\,q(\xt\mid\x_0)}{q(\x_{t-1}\mid\x_0)}\),
+      which holds because the chain is Markov. The ratios \(q(\xt\mid\x_0)/q(\x_{t-1}\mid\x_0)\)
+      telescope, and the bound becomes a sum of KL divergences:
     </p>
     <div class="key-eq">
     \[
@@ -351,14 +349,14 @@
     \]
     </div>
     <p>
-      \(\L_T\) has no learnable parameters &mdash; it just measures how close the fully-noised
-      distribution is to the prior, and is essentially zero by design. \(\L_0\) is a final
-      reconstruction term. The heart of training is the middle sum: at every step it asks the
-      network's reverse kernel \(p_\theta(\x_{t-1}\mid\xt)\) to match a target
-      \(q(\x_{t-1}\mid\xt,\x_0)\). And that target is computable in closed form.
+      \(\L_T\) has no learnable parameters. It measures how far the fully noised distribution is
+      from the prior, and the schedule makes it close to zero. \(\L_0\) is a reconstruction term
+      for the last step. The learning happens in the middle sum: at each step it asks the network's
+      reverse kernel \(p_\theta(\x_{t-1}\mid\xt)\) to match the target
+      \(q(\x_{t-1}\mid\xt,\x_0)\), and that target has a closed form.
     </p>
     <p>
-      Conditioned on the clean image \(\x_0\), the reverse step <em>is</em> exactly Gaussian.
+      Once we condition on the clean image \(\x_0\), the reverse step <em>is</em> exactly Gaussian.
       Applying Bayes' rule to the Gaussians from \((\star)\) and completing the square gives
       \[q(\x_{t-1}\mid\xt,\x_0)=\N\!\big(\x_{t-1};\tilde{\boldsymbol{\mu}}_t(\xt,\x_0),\tilde\beta_t\mathbf{I}\big)\]
       with
@@ -371,10 +369,10 @@
       \tilde\beta_t = \frac{1-\bar\alpha_{t-1}}{1-\bar\alpha_t}\,\beta_t.
     \]
     <p>
-      This depends on \(\x_0\), which we will not have at generation time. The elegant fix uses
+      This target depends on \(\x_0\), which we won't have when generating. To remove it, use
       \((\star)\) to write \(\x_0 = \tfrac{1}{\sqrt{\bar\alpha_t}}(\xt - \sqrt{1-\bar\alpha_t}\,\eps)\)
-      and substitute, giving a target mean expressed purely through the noise \(\eps\) that produced
-      \(\xt\):
+      and substitute. The target mean then depends only on \(\xt\) and the noise \(\eps\) that
+      produced \(\xt\):
     </p>
     <div class="key-eq">
     \[
@@ -383,9 +381,9 @@
     \]
     </div>
     <p>
-      This is the pivotal observation: to match the target, the network need not predict \(\x_0\) or
-      even the mean &mdash; it just predicts the noise \(\eps\). So we parameterize the reverse mean
-      through a network \(\eps_\theta\) (in practice a U-Net) that reads \((\xt,t)\):
+      So to match the target, the network only has to predict \(\eps\). We parameterize the
+      reverse mean through a network \(\eps_\theta\) that takes \((\xt,t)\) as input (a U-Net in
+      the DDPM paper):
     </p>
     \[
       \boldsymbol{\mu}_\theta(\xt,t)
@@ -393,9 +391,10 @@
     \]
     <p>
       Now evaluate \[\L_{t-1}=\KL\big(q(\x_{t-1}\mid\xt,\x_0)\,\|\,p_\theta(\x_{t-1}\mid\xt)\big).\]
-      Fixing the reverse variance to a constant \(\sigma_t^2\mathbf{I}\), the KL between two
-      equal-covariance Gaussians is a scaled squared distance between their means. The
-      \(\tfrac{1}{\sqrt{\alpha_t}}\xt\) terms cancel, leaving only the difference of the noise terms:
+      If we fix the reverse variance to a constant \(\sigma_t^2\mathbf{I}\), the KL between two
+      Gaussians with equal covariance is a scaled squared distance between their means. The
+      \(\tfrac{1}{\sqrt{\alpha_t}}\xt\) terms cancel, and only the difference of the noise terms
+      is left:
     </p>
     \[
       \L_{t-1} - C
@@ -406,10 +405,10 @@
       \qquad \xt=\sqrt{\bar\alpha_t}\,\x_0+\sqrt{1-\bar\alpha_t}\,\eps.
     \]
     <p>
-      Every term in the bound is just a weighted mean-squared error between true and predicted
-      noise. DDPM then made a famous empirical observation: <strong>dropping the awkward
-      weighting</strong> and using a flat weight of \(1\) trains better and is far simpler. That
-      leaves the celebrated objective:
+      Every term in the bound is a weighted mean-squared error between the true and the predicted
+      noise. Ho et al. then dropped the weights and used a flat weight of \(1\). The loss got
+      simpler, and the samples got better than with the weighted bound; their best CIFAR-10
+      results came from this version:
     </p>
     <div class="key-eq">
     \[
@@ -420,14 +419,14 @@
     \]
     </div>
     <p>
-      with \(t\) sampled uniformly from \(\{1,\dots,T\}\). In plain English: <em>take a real image,
-      add a known amount of noise, and train a network to guess exactly what noise you added.</em>
-      A diffusion model, for all its theoretical depth, is trained as a noise regressor.
+      with \(t\) drawn uniformly from \(\{1,\dots,T\}\). In words: <em>take a real image, add a
+      known amount of noise, and train a network to guess what noise you added.</em> All the
+      variational machinery above ends in a regression problem on the noise.
     </p>
 
     <h3 id="train-loop">The training loop</h3>
     <p>
-      All of Part I collapses into five lines. This is the entire training algorithm:
+      Part I fits in five lines:
     </p>
     <div class="callout">
       <div class="callout-label">Algorithm 1 · Training</div>
@@ -440,26 +439,25 @@
       </ul>
     </div>
     <p>
-      Repeat to convergence. Notice we never simulate the chain step-by-step during training &mdash;
-      \((\star)\) lets us teleport straight to a random noise level, which is what makes diffusion
-      training efficient.
+      Repeat until the loss stops improving. Training never simulates the chain step by step,
+      because \((\star)\) jumps straight to a random noise level. Each training example costs one
+      forward and one backward pass through the network, whatever \(t\) is.
     </p>
 
     <!-- ═══════════════════ PART II: INFERENCE ═══════════════════ -->
     <div class="part-divider"><span>Part II · Inference</span></div>
 
     <p>
-      Training gave us a network \(\eps_\theta(\xt,t)\) that, for any noisy input, predicts the
-      noise inside it. Inference turns that single capability into a generator by undoing the
-      forward chain one step at a time.
+      Training gave us a network \(\eps_\theta(\xt,t)\) that predicts the noise in any noisy
+      input. To generate, we use it to undo the forward chain one step at a time.
     </p>
 
     <h3 id="reverse">The reverse process</h3>
     <p>
-      To generate data we reverse the chain: sample \(\x_T\sim\N(\mathbf{0},\mathbf{I})\), then
-      repeatedly sample \(\x_{t-1}\) given \(\xt\) until we reach \(\x_0\). The true reverse
-      conditional \(q(\x_{t-1}\mid\xt)\) is intractable, but for small \(\beta_t\) it is
-      approximately Gaussian, so we model it with the kernel we built in Part I:
+      To generate data we run the chain backward: sample \(\x_T\sim\N(\mathbf{0},\mathbf{I})\),
+      then repeatedly sample \(\x_{t-1}\) given \(\xt\) until we reach \(\x_0\). The true reverse
+      conditional \(q(\x_{t-1}\mid\xt)\) has no closed form, but for small \(\beta_t\) it is close
+      to Gaussian, so we model it with the kernel from Part I:
     </p>
     <div class="key-eq">
     \[
@@ -467,8 +465,8 @@
     \]
     </div>
     <p>
-      whose mean \(\boldsymbol{\mu}_\theta\) is exactly the noise-prediction expression from
-      training. The full generative model is a fixed Gaussian prior followed by these learned steps:
+      whose mean \(\boldsymbol{\mu}_\theta\) is the same noise-prediction expression we trained.
+      The full generative model is a fixed Gaussian prior followed by these learned steps:
     </p>
     \[
       p_\theta(\x_{0:T}) \;=\; p(\x_T)\prod_{t=1}^{T} p_\theta(\x_{t-1}\mid\xt),
@@ -477,19 +475,20 @@
 
     <h3 id="sampler">The sampler, step by step</h3>
     <p>
-      Plugging \(\boldsymbol{\mu}_\theta\) into the reverse kernel and applying the
-      reparameterization trick one more time gives the update rule used at every step:
+      Plugging \(\boldsymbol{\mu}_\theta\) into the reverse kernel and using the
+      reparameterization trick once more gives the update applied at every step:
     </p>
     <div class="key-eq">
     \[
       \x_{t-1} \;=\; \frac{1}{\sqrt{\alpha_t}}\Big(\xt - \frac{\beta_t}{\sqrt{1-\bar\alpha_t}}\,\eps_\theta(\xt,t)\Big) \;+\; \sigma_t\,\mathbf{z},
-      \qquad \mathbf{z}\sim\N(\mathbf{0},\mathbf{I}),
+      \qquad \mathbf{z}\sim\N(\mathbf{0},\mathbf{I}).
     \]
     </div>
     <p>
-      with fresh noise \(\mathbf{z}\) added at every step except the last (at \(t=1\) we set
-      \(\mathbf{z}=\mathbf{0}\) to output a clean image). A standard choice is
-      \(\sigma_t^2=\tilde\beta_t\) or simply \(\sigma_t^2=\beta_t\). The complete procedure:
+      Fresh noise \(\mathbf{z}\) is added at every step except the last; at \(t=1\) we set
+      \(\mathbf{z}=\mathbf{0}\) so the output is a clean image. Ho et al. tried both
+      \(\sigma_t^2=\beta_t\) and \(\sigma_t^2=\tilde\beta_t\) and got similar results. The whole
+      procedure:
     </p>
     <div class="callout">
       <div class="callout-label">Algorithm 2 · Sampling (ancestral)</div>
@@ -502,26 +501,28 @@
       </ul>
     </div>
     <p>
-      Each step nudges the sample toward the data manifold by removing a sliver of predicted noise,
-      then re-injects a little randomness so the trajectory does not collapse. Over hundreds of
-      steps, static resolves into a coherent sample.
+      Each step moves the sample toward the data by subtracting a small amount of predicted
+      noise, then adds back a little fresh noise, because each reverse step is a draw from the
+      Gaussian \(p_\theta(\x_{t-1}\mid\xt)\). After \(T=1000\) of these steps the static has
+      become a sample.
     </p>
 
     <h3 id="sample-demo">Watching a sample form</h3>
     <p>
-      The figure below runs Algorithm 2 on a 2D model whose target is the same two-moons shape from
-      Figure 1. We begin with a pure Gaussian cloud at \(t=T\); each step applies the reverse update
-      with a learned drift toward the data, and you can watch the cloud organize itself back into the
-      two moons. This is generation: structure conjured out of noise, one denoising step at a time.
+      Figure 4 runs Algorithm 2 in 2D, with the two-moons shape from Figure 1 as the target. There
+      is no trained network behind it. Each point is assigned a target point on the moons, and
+      its noise prediction is computed from that target with \((\star)\), as a stand-in for
+      \(\eps_\theta\). The points start as a Gaussian cloud at \(t=T\), and the update pulls the
+      cloud back into the two moons.
     </p>
 
     <!-- ───────────── FIGURE 4: reverse sampling (2D) ───────────── -->
     <figure class="fig" id="fig-reverse">
-      <div class="fig-title">Figure 4 &mdash; The reverse process generating a sample</div>
+      <div class="fig-title">Figure 4. The reverse process generating a sample</div>
       <div class="fig-sub">
-        Ancestral sampling from \(t=T\) down to \(t=0\). Points start as pure
-        \(\N(\mathbf{0},\mathbf{I})\) noise and follow the reverse update rule with a drift toward
-        the data distribution, plus per-step noise \(\sigma_t\mathbf{z}\).
+        Ancestral sampling from \(t=T\) down to \(t=0\). The points start as
+        \(\N(\mathbf{0},\mathbf{I})\) noise and follow the reverse update rule toward their target
+        points, plus the per-step noise \(\sigma_t\mathbf{z}\).
       </div>
       <div class="fig-canvas-wrap"><div id="reverse-canvas"></div></div>
       <div class="fig-controls">
@@ -530,30 +531,23 @@
         <span class="fig-readout" id="reverse-readout">t = 1000</span>
         <button class="fig-btn" id="reverse-reset">New noise</button>
       </div>
-      <div class="fig-note">Time runs <em>backward</em> here: the slider starts at \(t=T\) (noise) and decreases to \(t=0\) (data).</div>
+      <div class="fig-note">Time runs <em>backward</em> here: the slider starts at \(t=T\) (noise) and moves down to \(t=0\) (data).</div>
     </figure>
 
     <!-- ═══════════════════ WRAP-UP ═══════════════════ -->
-    <h2 id="takeaways">Takeaways</h2>
+    <h2 id="closing">Closing notes</h2>
     <p>
-      The conceptual arc splits cleanly along the train/sample line. <strong>Training</strong>:
-      define a fixed forward process that destroys data into Gaussian noise; use the closed form
-      \((\star)\) to jump to any noise level in one step; bound the log-likelihood with the ELBO;
-      rewrite it as KL divergences against a tractable Gaussian posterior; reparameterize the mean
-      in terms of the added noise so every term becomes a noise-prediction MSE; drop the weights for
-      \(\L_{\text{simple}}\). <strong>Inference</strong>: start from the Gaussian prior and apply
-      the learned reverse kernel repeatedly, each step subtracting predicted noise and adding a
-      little back, until a clean sample emerges.
+      What I like most about DDPM is how far apart the derivation and the algorithm are. It takes
+      a variational bound and a page of Gaussian algebra to get to \(\L_{\text{simple}}\), and the
+      training loop that comes out is five lines long: add noise to an image and regress on the
+      noise you added.
     </p>
     <p>
-      What I find striking is the gap between the depth of the derivation and the simplicity of the
-      result. Layers of variational inference, Bayes' rule, and Gaussian algebra all distill into:
-      <em>predict the noise.</em> That is the signature of a genuinely good idea &mdash; the math is
-      hard, but the thing it tells you to do is easy. The story does not end here. There is a deep
-      connection to <strong>score matching</strong> and stochastic differential equations, where
-      \(\eps_\theta\) turns out to estimate the gradient of the log-density
-      \(\nabla_{\xt}\log q(\xt)\), and the discrete chain becomes the discretization of a
-      continuous-time SDE. But that is a post for another day.
+      This post stops at the discrete model. Song et al. (2021) showed that \(\eps_\theta\) also
+      estimates the score, the gradient of the log-density:
+      \(\nabla_{\xt}\log q(\xt) \approx -\eps_\theta(\xt,t)/\sqrt{1-\bar\alpha_t}\). In their view
+      the chain of \(T\) steps is a discretization of a continuous-time stochastic differential
+      equation, and generating a sample means solving the reverse-time SDE.
     </p>
 
     <hr />
@@ -578,7 +572,7 @@
   if (typeof d3 === "undefined") {
     ["forward-canvas","morph-canvas","schedule-canvas","reverse-canvas"].forEach(function (id) {
       var el = document.getElementById(id);
-      if (el) el.innerHTML = '<div class="fig-fallback">Interactive figure needs D3.js, which could not be loaded (offline or blocked). The math above stands on its own.</div>';
+      if (el) el.innerHTML = '<div class="fig-fallback">Interactive figure needs D3.js, which could not be loaded (offline or blocked). The equations in the text do not need it.</div>';
     });
     return;
   }

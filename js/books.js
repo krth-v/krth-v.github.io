@@ -2,34 +2,10 @@ import * as THREE from 'three';
 import { loadRoomTexture } from './utils.js';
 import { BOOK_CLOTH } from './bookCloth.js';
 
-const MANUSCRIPT_BASE_URL = new URL('../content/books/', import.meta.url);
-
 // The order matches the cabin GLB's painted-book traversal order: eight books
-// on the lower shelf, then nine on the upper shelf. Each volume intentionally
-// points at its own replaceable Markdown placeholder.
-export const BOOK_LIBRARY = [
-  { title: 'Field Notes at First Light', slug: 'field-notes-at-first-light' },
-  { title: 'Counting the Uncountable', slug: 'counting-the-uncountable' },
-  { title: 'The Wood Duck Morning', slug: 'the-wood-duck-morning' },
-  { title: 'Friction, on Purpose', slug: 'friction-on-purpose' },
-  { title: 'A Small Geometry of Rooms', slug: 'a-small-geometry-of-rooms' },
-  { title: 'Tools for Quiet Problems', slug: 'tools-for-quiet-problems' },
-  { title: 'Maps of Attention', slug: 'maps-of-attention' },
-  { title: 'The Window Ledger', slug: 'the-window-ledger' },
-  { title: 'Notes on Making', slug: 'notes-on-making' },
-  { title: 'A Proof in the Margins', slug: 'a-proof-in-the-margins' },
-  { title: 'The Long Way Around', slug: 'the-long-way-around' },
-  { title: 'Moss, Rain, and Other Data', slug: 'moss-rain-and-other-data' },
-  { title: 'The Shape of a Question', slug: 'the-shape-of-a-question' },
-  { title: 'Cabinet of Half-Finished Things', slug: 'cabinet-of-half-finished-things' },
-  { title: 'Birds Between Theorems', slug: 'birds-between-theorems' },
-  { title: 'A Desk Facing the Wild', slug: 'a-desk-facing-the-wild' },
-  { title: 'What the Lamp Remembered', slug: 'what-the-lamp-remembered' },
-].map((book, index) => ({
-  ...book,
-  index,
-  file: new URL(`${book.slug}.md`, MANUSCRIPT_BASE_URL).href,
-}));
+// on the lower shelf, then nine on the upper shelf. The volumes are untitled
+// and open to blank pages.
+export const BOOK_LIBRARY = Array.from({ length: 17 }, (_, index) => ({ index }));
 
 // The 4x5 cover atlas is shared by the open-book rig AND the shelf meshes'
 // front boards (room.js splits those into a runtime geometry group): both
@@ -481,10 +457,7 @@ export function createBookSystem({ root, interactives, desk, coverMaterial, mana
     mesh.scale.set(1, 1, 1);
 
     mesh.userData.action = 'book';
-    mesh.userData.label = book.title;
-    mesh.userData.labelClass = 'book';
     mesh.userData.book = book;
-    mesh.userData.labelPoint = center.clone();
 
     const entry = {
       book,
@@ -509,15 +482,11 @@ export function createBookSystem({ root, interactives, desk, coverMaterial, mana
     // The gilt bands and the recessed text block are child meshes plugging the
     // rim-ring openings, and the raycast is non-recursive — without their own
     // registration the hover/click would drop out exactly over the pages of a
-    // tipped book. They share the book's local space (identity transforms), so
-    // the parent's labelPoint stays valid on them.
+    // tipped book.
     mesh.traverse((child) => {
       if (child === mesh || !child.isMesh) return;
       child.userData.action = 'book';
-      child.userData.label = book.title;
-      child.userData.labelClass = 'book';
       child.userData.book = book;
-      child.userData.labelPoint = mesh.userData.labelPoint;
       byMesh.set(child, entry);
       interactives.push(child);
     });

@@ -75,7 +75,6 @@ body.outdoors .name, body.outdoors .tagline { color: #efe9da; text-shadow: 0 1px
 #hover-label.blue { background: var(--blue); }
 #hover-label.green { background: var(--green); }
 #hover-label.amber { background: #c8862e; }
-#hover-label.book { background: #586342; }
 
 /* ---------- buttons ---------- */
 .btn {
@@ -155,7 +154,7 @@ body.outdoors .name, body.outdoors .tagline { color: #efe9da; text-shadow: 0 1px
 }
 
 /* ===================================================================== */
-/* Aged-book Markdown reader                                             */
+/* Blank aged-book spread                                                */
 /* ===================================================================== */
 #book-reader {
   position: fixed; inset: 0; z-index: 46; display: grid; place-items: center;
@@ -200,11 +199,10 @@ body.outdoors .name, body.outdoors .tagline { color: #efe9da; text-shadow: 0 1px
 }
 .book-reader-bar {
   position: absolute; z-index: 4; top: 25px; left: 5.7%; right: 5.7%;
-  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px;
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 16px;
   color: rgba(67,44,26,.74); font-size: 12px; letter-spacing: .08em; text-transform: uppercase;
 }
 .book-reader-folio { font-family: "Caveat", cursive; font-size: 16px; letter-spacing: .04em; text-transform: none; }
-#book-reader-title { text-align: center; font-weight: 600; }
 .book-reader-leave {
   justify-self: end; position: relative; z-index: 5; cursor: pointer;
   border: 1px solid rgba(72,45,24,.54); border-radius: 999px; padding: 7px 13px;
@@ -213,39 +211,6 @@ body.outdoors .name, body.outdoors .tagline { color: #efe9da; text-shadow: 0 1px
   box-shadow: 1px 2px 0 rgba(76,47,22,.16);
 }
 .book-reader-leave:hover { background: rgba(255,240,199,.76); transform: translateY(-1px); }
-#book-reader-content {
-  position: relative; z-index: 3; height: 100%; overflow: auto;
-  column-count: 2; column-gap: clamp(72px, 8vw, 112px); column-rule: 0;
-  column-fill: balance; scrollbar-width: thin; scrollbar-color: rgba(87,56,29,.35) transparent;
-  font-size: clamp(15px, 1.35vw, 18px); line-height: 1.66;
-  text-align: left; hyphens: auto;
-}
-#book-reader-content h1,
-#book-reader-content h2,
-#book-reader-content h3 { break-after: avoid; color: #3a281b; }
-#book-reader-content h1 {
-  margin: 0 0 .72em; font-size: clamp(29px, 3vw, 44px); line-height: 1.08;
-  font-weight: 500; letter-spacing: -.025em;
-}
-#book-reader-content h1::first-letter { color: #7d3f2b; font-size: 1.28em; }
-#book-reader-content h2 { margin: 1.35em 0 .42em; font-size: 1.25em; font-weight: 600; }
-#book-reader-content h3 { margin: 1.1em 0 .35em; font-size: 1.06em; font-weight: 600; font-style: italic; }
-#book-reader-content p { margin: 0 0 .95em; }
-#book-reader-content p:not(.book-loading)::first-line { letter-spacing: .006em; }
-#book-reader-content blockquote {
-  margin: 1.25em 1.1em; padding: .15em 0 .15em 1em;
-  border-left: 2px solid rgba(126,66,43,.55); color: #684b35; font-style: italic;
-}
-#book-reader-content ul,
-#book-reader-content ol { margin: .6em 0 1em; padding-left: 1.45em; }
-#book-reader-content li { margin: .3em 0; }
-#book-reader-content hr { width: 42%; margin: 1.5em auto; border: 0; border-top: 1px solid rgba(90,56,29,.42); }
-#book-reader-content code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82em; }
-#book-reader-content pre {
-  break-inside: avoid; white-space: pre-wrap; padding: 10px 12px;
-  background: rgba(87,56,28,.08); border: 1px solid rgba(87,56,28,.18); border-radius: 4px;
-}
-.book-loading { color: rgba(68,45,27,.64); font-style: italic; }
 .book-page-number {
   position: absolute; z-index: 4; bottom: 22px; color: rgba(72,47,29,.58);
   font: 13px "Fraunces", Georgia, serif;
@@ -261,10 +226,8 @@ body.outdoors .name, body.outdoors .tagline { color: #efe9da; text-shadow: 0 1px
   }
   .book-spread::before { width: 98%; }
   .book-spread::after, .book-gutter, .book-page-number.right { display: none; }
-  .book-reader-bar { grid-template-columns: 1fr auto; top: 18px; }
+  .book-reader-bar { top: 18px; }
   .book-reader-folio { display: none; }
-  #book-reader-title { text-align: left; font-size: 10px; }
-  #book-reader-content { column-count: 1; font-size: 16px; }
   .book-page-number.left { left: 50%; }
 }
 

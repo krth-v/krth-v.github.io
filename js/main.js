@@ -11,7 +11,7 @@ import { buildBookReader } from './bookReader.js';
 
 const POSTS = [
   { title: 'The Mathematics of Diffusion Models', date: 'June 2026', href: 'blog-diffusion-models.html',
-    excerpt: 'How do you turn pure noise into a photograph?' },
+    excerpt: 'A derivation of denoising diffusion models from scratch.' },
 ];
 const PROJECTS = [
   { name: 'A cabin in the forest', tag: 'Three.js', href: 'forest.html?hud=0',
@@ -538,7 +538,7 @@ function exitComputer() {
   computerMode = false;
 }
 
-// ---------- books (shelf → desk → aged Markdown spread) ----------
+// ---------- books (shelf → desk → blank aged spread) ----------
 function setBookFade(value, interactive = value >= 0.98) {
   if (bookReader) bookReader.setFade(value, interactive);
 }
@@ -557,10 +557,7 @@ function openBook(object) {
   camEngaged.vertical = 0;
   camEngaged.side = 0;
 
-  // Fetch while the physical volume travels and opens, so the local Markdown
-  // is ready before the camera begins its final move into the paper.
-  const manuscriptReady = bookReader.load(opening.book);
-  Promise.all([opening.finished, manuscriptReady]).then(([result]) => {
+  opening.finished.then((result) => {
     if (sequence !== bookSequence || !bookMode || result?.cancelled) return;
     enterBookView();
   });
@@ -666,11 +663,11 @@ function setHover(obj) {
   // it always describes the action opposite to the lamp's current state.
   const text = obj.userData.action === 'lamp' && deskObjects
     ? (deskObjects.isLampOn() ? 'Turn off the lamp' : 'Turn on the lamp')
-    : obj.userData.label;
+    : obj.userData.label || '';
   if (label.textContent !== text) label.textContent = text;
   if (changed) {
     label.className = obj.userData.labelClass || '';
-    label.hidden = false;
+    label.hidden = !text; // the shelf books are untitled: pointer, no label
     renderer.domElement.style.cursor = 'pointer';
   }
   const wp = _hoverWorld;
