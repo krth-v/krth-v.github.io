@@ -154,82 +154,27 @@ body.outdoors .name, body.outdoors .tagline { color: #efe9da; text-shadow: 0 1px
 }
 
 /* ===================================================================== */
-/* Blank aged-book spread                                                */
+/* Open book: the 3D volume on the desk, with a close button below it     */
 /* ===================================================================== */
+#topbar { transition: opacity .5s ease; }
+body.reading #topbar { opacity: 0; }
+body.reading #topbar, body.reading #topbar * { pointer-events: none !important; }
 #book-reader {
-  position: fixed; inset: 0; z-index: 46; display: grid; place-items: center;
-  padding: clamp(18px, 4vw, 54px); overflow: hidden;
-  background:
-    radial-gradient(circle at 50% 42%, rgba(82,58,31,.08), rgba(24,17,11,.58) 78%),
-    rgba(30,22,15,.76);
-  font-family: "Fraunces", Georgia, serif; color: #3d2c1f;
+  position: fixed; left: 0; right: 0; bottom: clamp(16px, 3.5vh, 34px); z-index: 46;
+  display: flex; justify-content: center; pointer-events: none;
+  opacity: 0; transition: opacity .35s ease;
 }
-.book-reader-shadow {
-  position: absolute; width: min(1170px, 93vw); height: min(760px, 88vh);
-  border-radius: 4% 4% 3% 3% / 3% 3% 4% 4%;
-  box-shadow: 0 42px 90px rgba(10,7,4,.65), 0 8px 22px rgba(10,7,4,.45);
-  transform: translateY(12px) rotate(-.25deg);
-}
-.book-spread {
-  position: relative; width: min(1120px, 92vw); height: min(720px, 86vh);
-  padding: clamp(70px, 8vh, 92px) clamp(46px, 6vw, 84px) clamp(52px, 6vh, 68px);
-  overflow: hidden;
-  background-color: #ead29b;
-  background-image:
-    linear-gradient(90deg, rgba(78,48,21,.13), transparent 4%, transparent 46%, rgba(77,47,20,.12) 49%, rgba(44,27,12,.26) 50%, rgba(255,248,214,.30) 51%, transparent 54%, transparent 96%, rgba(78,48,21,.15)),
-    url('../assets/textures/ghibli_book_pages.png');
-  background-size: 100% 100%, 720px 720px;
-  border: 1px solid rgba(68,42,19,.48);
-  border-radius: 2.8% 3.4% 3% 2.5% / 2.4% 3% 3.2% 2.6%;
-  box-shadow: inset 0 0 44px rgba(92,58,24,.22), inset 0 0 4px rgba(82,50,22,.48);
-  transform: rotate(-.16deg);
-}
-.book-spread::before,
-.book-spread::after {
-  content: ""; position: absolute; top: 1.5%; bottom: 1.5%; width: 49.2%;
-  border: 1px solid rgba(85,53,24,.16); border-radius: 4% 3% 4% 3%; pointer-events: none;
-}
-.book-spread::before { left: .6%; box-shadow: inset 15px 0 24px rgba(95,59,25,.08); }
-.book-spread::after { right: .6%; box-shadow: inset -15px 0 24px rgba(95,59,25,.08); }
-.book-gutter {
-  position: absolute; z-index: 2; left: 50%; top: 1.2%; bottom: 1.2%; width: 54px;
-  transform: translateX(-50%); pointer-events: none;
-  background: radial-gradient(ellipse at center, rgba(60,37,17,.26), rgba(78,49,22,.08) 30%, transparent 68%);
-  mix-blend-mode: multiply;
-}
-.book-reader-bar {
-  position: absolute; z-index: 4; top: 25px; left: 5.7%; right: 5.7%;
-  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 16px;
-  color: rgba(67,44,26,.74); font-size: 12px; letter-spacing: .08em; text-transform: uppercase;
-}
-.book-reader-folio { font-family: "Caveat", cursive; font-size: 16px; letter-spacing: .04em; text-transform: none; }
+#book-reader.shown { opacity: 1; }
+#book-reader.shown .book-reader-leave { pointer-events: auto; }
 .book-reader-leave {
-  justify-self: end; position: relative; z-index: 5; cursor: pointer;
-  border: 1px solid rgba(72,45,24,.54); border-radius: 999px; padding: 7px 13px;
-  background: rgba(248,229,181,.48); color: #4b3423;
-  font: 600 13px "Patrick Hand", cursive; letter-spacing: .02em;
-  box-shadow: 1px 2px 0 rgba(76,47,22,.16);
+  cursor: pointer; pointer-events: none;
+  border: 1px solid rgba(72,45,24,.54); border-radius: 999px; padding: 7px 15px;
+  background: rgba(248,229,181,.86); color: #4b3423;
+  font: 600 14px "Patrick Hand", cursive; letter-spacing: .02em;
+  box-shadow: 1px 2px 0 rgba(76,47,22,.16), 0 6px 18px rgba(20,12,6,.18);
+  transition: background .2s ease, transform .2s ease;
 }
-.book-reader-leave:hover { background: rgba(255,240,199,.76); transform: translateY(-1px); }
-.book-page-number {
-  position: absolute; z-index: 4; bottom: 22px; color: rgba(72,47,29,.58);
-  font: 13px "Fraunces", Georgia, serif;
-}
-.book-page-number.left { left: 25%; transform: translateX(-50%); }
-.book-page-number.right { right: 25%; transform: translateX(50%); }
-
-@media (max-width: 720px) {
-  #book-reader { padding: 10px; }
-  .book-spread {
-    width: 96vw; height: 92vh; padding: 78px 34px 48px;
-    background-image: linear-gradient(90deg, rgba(78,48,21,.11), transparent 7%, transparent 93%, rgba(78,48,21,.12)), url('../assets/textures/ghibli_book_pages.png');
-  }
-  .book-spread::before { width: 98%; }
-  .book-spread::after, .book-gutter, .book-page-number.right { display: none; }
-  .book-reader-bar { top: 18px; }
-  .book-reader-folio { display: none; }
-  .book-page-number.left { left: 50%; }
-}
+.book-reader-leave:hover { background: rgba(255,240,199,.96); transform: translateY(-1px); }
 
 /* ===================================================================== */
 /* MacBook "screen" OS overlay                                           */

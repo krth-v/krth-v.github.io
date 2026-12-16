@@ -1,29 +1,25 @@
-// The reader is the blank spread laid over the opened volume: the shelf books
-// have no titles or text, so it only shows, fades and hides.
+// The open book is the 3D volume on the desk; this layer only holds its close
+// button, which fades in once the book has settled and out as it closes.
 export function buildBookReader({ onLeave }) {
   const el = document.getElementById('book-reader');
-  const leave = document.querySelector('[data-book-leave]');
+  const leave = el ? el.querySelector('[data-book-leave]') : null;
   if (leave) leave.addEventListener('click', () => onLeave && onLeave());
+  let hideTimer = 0;
 
   function show() {
     if (!el) return;
+    clearTimeout(hideTimer);
     el.hidden = false;
-    el.style.pointerEvents = 'none';
+    // one frame hidden-but-laid-out, so the fade has a start
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('shown')));
   }
 
   function hide() {
-    if (!el) return;
-    el.hidden = true;
-    el.style.opacity = '';
-    el.style.transition = '';
-    el.style.pointerEvents = '';
+    if (!el || el.hidden) return;
+    el.classList.remove('shown');
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => { el.hidden = true; }, 400);
   }
 
-  function setFade(value, interactive = value >= 0.98) {
-    if (!el) return;
-    el.style.opacity = String(value);
-    el.style.pointerEvents = interactive ? 'auto' : 'none';
-  }
-
-  return { el, show, hide, setFade };
+  return { el, show, hide };
 }

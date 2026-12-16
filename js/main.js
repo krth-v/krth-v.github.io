@@ -122,6 +122,7 @@ const trans = { active: false, t0: 0, dur: 1500, from: null, to: 'room', startPo
 // MacBook "computer screen" mode: while shown, the 3D render loop pauses.
 let computerUI = null, computerMode = false, computerShown = false;
 let bookReader = null, bookMode = false, bookShown = false, bookClosing = false;
+let redrawResting = false;   // draw one frame of the resting book view (after a resize)
 let bookSequence = 0;
 const _hoverWorld = new THREE.Vector3();
 
@@ -313,6 +314,16 @@ function onResize() {
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
   if (post) post.setSize(window.innerWidth, window.innerHeight);
+  // The open book is a resting 3D view: refit it to the new shape and draw it
+  // once, since resizing clears the canvas while the loop rests.
+  if (bookMode && camState === 'book' && !trans.active && aimBookCamera()) {
+    camera.position.copy(CAM.book.pos);
+    camLook.copy(CAM.book.look);
+    camera.lookAt(camLook);
+    camera.fov = CAM.book.fov;
+    camera.updateProjectionMatrix();
+  }
+  redrawResting = true;
 }
 function onPointerMove(e) {
   pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
@@ -538,10 +549,11 @@ function exitComputer() {
   computerMode = false;
 }
 
-// ---------- books (shelf → desk → blank aged spread) ----------
-function setBookFade(value, interactive = value >= 0.98) {
-  if (bookReader) bookReader.setFade(value, interactive);
-}
+// ---------- books (shelf → desk → open on the desk) ----------
+// The volume leaves the shelf, and part way down to the desk the camera leaves
+// the chair, so the book lands and opens in front of it. The open book is the
+// 3D volume itself; the page then shows only its close button.
+const BOOK_FOV = 33;
 
 function openBook(object) {
   if (bookMode || trans.active || !room?.books || !bookReader) return;
@@ -556,40 +568,45 @@ function openBook(object) {
   camTarget.side = 0;
   camEngaged.vertical = 0;
   camEngaged.side = 0;
+  document.body.classList.add('reading');
 
-  opening.finished.then((result) => {
-    if (sequence !== bookSequence || !bookMode || result?.cancelled) return;
-    enterBookView();
+  const cameraThere = opening.descending.then(() => {
+    if (sequence !== bookSequence || !bookMode) return false;
+    return flyCameraToBook();
+  });
+  Promise.all([opening.finished, cameraThere]).then(([result, arrived]) => {
+    if (sequence !== bookSequence || !bookMode || result?.cancelled || !arrived) return;
+    bookShown = true;           // nothing moves now: the 3D loop rests until the book closes
+    bookReader.show();
   });
 }
 
-function enterBookView() {
-  const anchor = room?.books?.getCameraAnchor();
-  if (!anchor || !bookReader || !bookMode) return;
-  CAM.book.pos.copy(anchor.position);
-  CAM.book.look.copy(anchor.center);
-  CAM.book.fov = 33;
-
-  bookReader.show();
-  if (bookReader.el) bookReader.el.style.transition = 'none';
-  setBookFade(0, false);
-
-  trans.active = true;
-  trans.phase = 'enter';
-  trans.kind = 'book';
-  trans.t0 = performance.now();
-  trans.dur = 1450;
-  trans.startPos.copy(camera.position);
-  trans.startLook.copy(camLook);
-  trans.startFov = camera.fov;
-  trans.to = 'book';
-  trans.onDone = finishBookView;
+function aimBookCamera() {
+  const view = room?.books?.getReadingView(camera.aspect, BOOK_FOV);
+  if (!view) return false;
+  CAM.book.pos.copy(view.position);
+  CAM.book.look.copy(view.center);
+  CAM.book.fov = BOOK_FOV;
+  return true;
 }
 
-function finishBookView() {
-  camState = 'book';
-  bookShown = true;
-  setBookFade(1, true);
+function flyCameraToBook() {
+  if (!aimBookCamera()) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    trans.active = true;
+    trans.phase = 'enter';
+    trans.kind = 'book';
+    trans.t0 = performance.now();
+    trans.dur = 1900;
+    trans.startPos.copy(camera.position);
+    trans.startLook.copy(camLook);
+    trans.startFov = camera.fov;
+    trans.to = 'book';
+    trans.onDone = () => {
+      camState = 'book';
+      resolve(true);
+    };
+  });
 }
 
 function flyCameraHome() {
@@ -601,7 +618,7 @@ function flyCameraHome() {
     trans.phase = 'enter';
     trans.kind = 'book-exit';
     trans.t0 = performance.now();
-    trans.dur = 1200;
+    trans.dur = 1700;
     trans.startPos.copy(camera.position);
     trans.startLook.copy(camLook);
     trans.startFov = camera.fov;
@@ -616,16 +633,12 @@ function flyCameraHome() {
 function exitBook() {
   if (!bookMode || bookClosing) return;
   bookClosing = true;
-  ++bookSequence; // invalidate a pending load/open completion
+  ++bookSequence; // invalidate a pending open completion
   bookShown = false; // resume the 3D loop before reversing the physical book
-
-  if (bookReader?.el && !bookReader.el.hidden) {
-    bookReader.el.style.transition = 'opacity .45s ease';
-    setBookFade(0, false);
-    setTimeout(() => bookReader?.hide(), 480);
-  }
+  bookReader?.hide();
 
   const cameraHome = flyCameraHome();
+  cameraHome.then(() => document.body.classList.remove('reading'));
   const bookHome = room?.books?.close() || Promise.resolve();
   Promise.all([cameraHome, bookHome]).then(() => {
     bookMode = false;
@@ -635,7 +648,6 @@ function exitBook() {
     trans.phase = null;
     trans.kind = null;
     trans.onDone = null;
-    bookReader?.hide();
   });
 }
 
@@ -691,7 +703,11 @@ function animate() {
   // The rAF loop stays alive, so rendering resumes the instant the panel closes.
   // Same idea for the MacBook "computer screen": while it is up, the HTML overlay
   // covers everything, so we pause the whole 3D pipeline to save the GPU.
-  if (isPanelOpen() || computerShown || bookShown) return;
+  // And once the book lies open at rest nothing in view moves, so its last
+  // frame stands (one more is drawn after a resize).
+  if (isPanelOpen() || computerShown) return;
+  if (bookShown && !redrawResting) return;
+  redrawResting = false;
 
   const t = clock.getElapsedTime();
 
@@ -772,7 +788,6 @@ function updateCamera() {
     camera.fov = lerp(trans.startFov, target.fov, e);
     camera.updateProjectionMatrix();
     if (trans.kind === 'computer') setComputerFade(smoothstep(0.40, 1.0, p));
-    if (trans.kind === 'book') setBookFade(smoothstep(0.42, 1.0, p), false);
     if (p >= 1) {
       trans.active = false;
       trans.phase = null;
